@@ -256,6 +256,14 @@ outils:
       url: "https://eartigau.github.io/fixedbugs/"
       categorie: "astro"
     - nom:
+        fr: "Énergie encerclée"
+        en: "Encircled Energy"
+      description:
+        fr: "Calcule la fraction de la lumière d'une étoile qui passe dans une ouverture, pour un profil de Moffat ou gaussien, et compare des ouvertures à une ouverture nominale, en absolu et en relatif. Valeurs nominales de seeing et d'ouverture pour 20 observatoires, avec leurs sources."
+        en: "Computes the fraction of a star's light that goes through an aperture, for a Moffat or Gaussian profile, and compares apertures with a nominal one, in absolute and relative terms. Nominal seeing and aperture values for 20 observatories, with their sources."
+      url: "https://eartigau.github.io/encircled_gui/"
+      categorie: "astro"
+    - nom:
         fr: "Dossier Oiseaux"
         en: "Bird Pictures Folder"
       description:
