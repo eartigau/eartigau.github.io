@@ -131,39 +131,51 @@ function layout(extra) {
   return out;
 }
 const STAGES = { new: ['queued', ''], linked: ['queued', ''], fetching: ['archives', 'run'],
-  fetched: ['LBL', 'run'], published: ['done', 'good'] };
+  fetched: ['LBL', 'run'], published: ['done', 'good'], nothing: ['too few spectra', ''] };
 
 // ── the list of the objects ───────────────────────────────────────────────
 let SORT = { key: 'object', up: true };
 let FILTER = '';
+let SAMPLE = 'all';
+const SAMPLES = { all: ['all', () => true], census: ['< 0.2 M☉ within 20 pc', (r) => !!r.census],
+  nights: ['M4 and later, > 20 nights', (r) => r.nights] };
 
 function showIndex() {
   const view = $('view');
   view.replaceChildren();
   const rows = INDEX.objects;
+  const census = INDEX.census || {};
   const done = rows.filter((r) => r.published).length;
   const running = rows.reduce((n, r) => n + r.running.length, 0);
   const failed = rows.reduce((n, r) => n + r.failed.length, 0);
   const tiles = el('div', { class: 'tiles' },
-    tile('objects', rows.length, 'M4 and later, > 20 nights'),
-    tile('published', done, `${rows.length - done} to come`),
+    tile('objects', rows.length, 'with spectra of ours or public data'),
+    tile('published', done, `${rows.filter((r) => !r.published && r.stage !== 'nothing').length} to come`),
+    census.targets ? tile('census', `${census.asked} / ${census.targets}`, `archives asked; ${census.nothing} with nothing`) : null,
     tile('LBL runs going', running), tile('LBL runs failed', failed),
     tile('SPIRou nights', rows.reduce((n, r) => n + ((r.survey.SPIROU || {}).n_nights || 0), 0)),
     tile('NIRPS nights', rows.reduce((n, r) => n + ((r.survey.NIRPS_HE || {}).n_nights || 0), 0)));
   const filter = el('input', { type: 'text', placeholder: 'filter: name, type, instrument', value: FILTER,
     oninput: (e) => { FILTER = e.target.value; drawTable(); } });
   const wrap = el('div', { class: 'table-wrap' });
+  const samples = el('span', { class: 'row' });
+  const count = el('span', { class: 'hint' });
+  function drawSamples() {
+    samples.replaceChildren(...Object.entries(SAMPLES).map(([key, [name]]) => el('button', { type: 'button',
+      class: `button ${SAMPLE === key ? 'on' : ''}`, text: name, onclick: () => { SAMPLE = key; drawSamples(); drawTable(); } })));
+  }
   view.append(el('div', { class: 'grid' },
-    card('s12', ['GAUCHO', el('span', { class: 'hint', text: 'every object of our APERO trees of type M4 or later with more than 20 nights of SPIRou or NIRPS; a row opens its page' })],
+    card('s12', ['GAUCHO', el('span', { class: 'hint', text: 'two samples: the M4 and later of our APERO trees with more than 20 nights of SPIRou or NIRPS, and every object below 0.2 M☉ within 20 pc (Kirkpatrick et al. 2024) that has spectra of ours or public data; a row opens its page' })],
       tiles),
-    card('s12', ['Objects', filter], wrap)));
+    card('s12', ['Objects', samples, filter, count], wrap)));
 
   const columns = [
-    ['object', 'object'], ['spt', 'type'], ['teff', 'Teff'], ['dist', 'd (pc)'],
+    ['object', 'object'], ['spt', 'type'], ['teff', 'Teff'], ['mass', 'mass (M☉)'], ['dist', 'd (pc)'],
     ['spirou', 'SPIRou n / nights'], ['nirps', 'NIRPS n / nights'], ['datasets', 'datasets'],
     ['robust', 'best robust rms'], ['state', 'state']];
   function value(r, key) {
     if (key === 'dist') return dist(r.plx);
+    if (key === 'mass') return r.census ? (r.census.mass || 0) : 99;
     if (key === 'spirou') return (r.survey.SPIROU || {}).n_nights || 0;
     if (key === 'nirps') return (r.survey.NIRPS_HE || {}).n_nights || 0;
     if (key === 'datasets') return r.datasets.length;
@@ -177,13 +189,14 @@ function showIndex() {
   }
   function drawTable() {
     const words = FILTER.toLowerCase().split(/\s+/).filter(Boolean);
-    let list = rows.filter((r) => words.every((w) => [r.object, r.spt || '', r.stage || '',
+    let list = rows.filter(SAMPLES[SAMPLE][1]).filter((r) => words.every((w) => [r.object, r.spt || '', r.stage || '', ...(r.census ? r.census.members : []),
       ...r.datasets.map((d) => d.label)].join(' ').toLowerCase().includes(w)));
     list = list.slice().sort((a, b) => {
       const x = value(a, SORT.key), y = value(b, SORT.key);
       const c = (typeof x === 'number' && typeof y === 'number') ? x - y : String(x || '').localeCompare(String(y || ''));
       return SORT.up ? c : -c;
     });
+    count.textContent = `${list.length} objects`;
     const head = el('tr', {}, columns.map(([key, name]) => el('th', {
       class: SORT.key === key ? (SORT.up ? 'sorted up' : 'sorted') : null, text: name,
       onclick: () => { SORT = { key, up: SORT.key === key ? !SORT.up : true }; drawTable(); } })));
@@ -197,6 +210,8 @@ function showIndex() {
         text: d.label + (d.stats ? ` ${d.stats.nights}` : '') }));
       const go = r.has_page ? el('a', { href: `#/o/${encodeURIComponent(r.object)}`, text: r.object }) : el('span', { text: r.object });
       return el('tr', {}, el('td', {}, go), el('td', { text: r.spt || '' }), el('td', { class: 'num', text: fmt(r.teff, 0) }),
+        el('td', { class: 'num', title: r.census ? r.census.members.join(' + ') : null,
+          text: r.census ? (r.census.mass ? fmt(r.census.mass, 3) : 'BD') : '' }),
         el('td', { class: 'num', text: fmt(dist(r.plx), 1) }),
         el('td', { class: 'num', text: s.n_files ? `${s.n_files} / ${s.n_nights}` : '' }),
         el('td', { class: 'num', text: n.n_files ? `${n.n_files} / ${n.n_nights}` : '' }),
@@ -204,6 +219,7 @@ function showIndex() {
     });
     wrap.replaceChildren(el('table', { class: 'data' }, el('thead', {}, head), el('tbody', {}, body)));
   }
+  drawSamples();
   drawTable();
 }
 
@@ -253,7 +269,8 @@ async function showObject(name) {
   const target = star.target || {};
   const survey = star.survey || {};
   const sets = data.datasets.filter((d) => d.series && Object.keys(d.series).length);
-  const plx = target.plx || Object.values(survey).map((s) => s && s.plx).find(Boolean);
+  const listed = star.census || {};
+  const plx = target.plx || Object.values(survey).map((s) => s && s.plx).find(Boolean) || listed.plx;
   const nights = sets.reduce((n, d) => n + ((seriesOf(d, 'night', 'pca2d') || {}).stats || {}).nights || 0, 0);
   let first = Infinity, last = -Infinity;
   sets.forEach((d) => { const s = (seriesOf(d, 'night', 'pca2d') || {}).stats || {}; if (s.first) first = Math.min(first, s.first); if (s.last) last = Math.max(last, s.last); });
@@ -261,6 +278,7 @@ async function showObject(name) {
   const tiles = el('div', { class: 'tiles' },
     tile('object', star.object, target.main && target.main !== star.object ? target.main : null),
     tile('spectral type', star.spt || target.sp_type), tile('Teff (APERO)', star.teff ? `${fmt(star.teff, 0)} K` : null),
+    star.census ? tile('mass', listed.mass ? `${fmt(listed.mass, 3)} M☉` : 'brown dwarf', `${listed.members.join(' + ')} (Kirkpatrick et al. 2024)`) : null,
     tile('distance', plx ? `${fmt(dist(plx), 2)} pc` : null, plx ? `parallax ${fmt(plx, 2)} mas` : null),
     tile('datasets', sets.length, sets.map((d) => d.label).join(', ')),
     tile('nights (all)', nights, Number.isFinite(first) ? `${rjdToDate(first)} → ${rjdToDate(last)}` : null),
