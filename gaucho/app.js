@@ -130,6 +130,17 @@ function layout(extra) {
   for (const [k, v] of Object.entries(extra || {})) out[k] = (typeof v === 'object' && !Array.isArray(v) && out[k]) ? Object.assign(out[k], v) : v;
   return out;
 }
+const sig = (x, n = 3) => {
+  if (x === null || x === undefined || Number.isNaN(x)) return '';
+  const v = Number(x);
+  return (v !== 0 && (Math.abs(v) >= 1e5 || Math.abs(v) < 1e-3)) ? v.toExponential(n - 1) : String(Number(v.toPrecision(n)));
+};
+const SAYS = { companion: ['companion', 'good'], 'no companion': ['no companion', ''], undecided: ['undecided', ''],
+  'not converged': ['not converged', 'warn'] };
+function verdictPill(says, samples) {
+  const [word, cls] = SAYS[says] || [says, ''];
+  return el('span', { class: `pill ${cls}`, title: samples ? `kima, ${samples} samples a seed` : null, text: word });
+}
 const STAGES = { new: ['queued', ''], linked: ['queued', ''], fetching: ['archives', 'run'],
   fetched: ['LBL', 'run'], published: ['done', 'good'], nothing: ['too few spectra', ''] };
 
@@ -153,6 +164,7 @@ function showIndex() {
     tile('published', done, `${rows.filter((r) => !r.published && r.stage !== 'nothing').length} to come`),
     census.targets ? tile('census', `${census.asked} / ${census.targets}`, `archives asked; ${census.nothing} with nothing`) : null,
     tile('LBL runs going', running), tile('LBL runs failed', failed),
+    tile('with Gaia DR4', rows.filter((r) => r.joint && r.joint.m95).length, 'joint limits and kima'),
     tile('SPIRou nights', rows.reduce((n, r) => n + ((r.survey.SPIROU || {}).n_nights || 0), 0)),
     tile('NIRPS nights', rows.reduce((n, r) => n + ((r.survey.NIRPS_HE || {}).n_nights || 0), 0)));
   const filter = el('input', { type: 'text', placeholder: 'filter: name, type, instrument', value: FILTER,
@@ -172,7 +184,7 @@ function showIndex() {
   const columns = [
     ['object', 'object'], ['spt', 'type'], ['teff', 'Teff'], ['mass', 'mass (M☉)'], ['dist', 'd (pc)'],
     ['spirou', 'SPIRou n / nights'], ['nirps', 'NIRPS n / nights'], ['datasets', 'datasets'],
-    ['robust', 'best robust rms'], ['state', 'state']];
+    ['robust', 'best robust rms'], ['m95', 'limit at 100 d (M⊕)'], ['kima', 'kima'], ['state', 'state']];
   function value(r, key) {
     if (key === 'dist') return dist(r.plx);
     if (key === 'mass') return r.census ? (r.census.mass || 0) : 99;
@@ -181,6 +193,8 @@ function showIndex() {
     if (key === 'datasets') return r.datasets.length;
     if (key === 'robust') { const v = best(r); return v === null ? Infinity : v; }
     if (key === 'state') return r.stage || '';
+    if (key === 'm95') return r.joint && r.joint.m95 ? r.joint.m95 : Infinity;
+    if (key === 'kima') return (r.joint && r.joint.says) || '~';
     return r[key];
   }
   function best(r) {
@@ -189,7 +203,7 @@ function showIndex() {
   }
   function drawTable() {
     const words = FILTER.toLowerCase().split(/\s+/).filter(Boolean);
-    let list = rows.filter(SAMPLES[SAMPLE][1]).filter((r) => words.every((w) => [r.object, r.spt || '', r.stage || '', ...(r.census ? r.census.members : []),
+    let list = rows.filter(SAMPLES[SAMPLE][1]).filter((r) => words.every((w) => [r.object, r.spt || '', r.stage || '', (r.joint || {}).says || '', ...(r.census ? r.census.members : []),
       ...r.datasets.map((d) => d.label)].join(' ').toLowerCase().includes(w)));
     list = list.slice().sort((a, b) => {
       const x = value(a, SORT.key), y = value(b, SORT.key);
@@ -215,7 +229,9 @@ function showIndex() {
         el('td', { class: 'num', text: fmt(dist(r.plx), 1) }),
         el('td', { class: 'num', text: s.n_files ? `${s.n_files} / ${s.n_nights}` : '' }),
         el('td', { class: 'num', text: n.n_files ? `${n.n_files} / ${n.n_nights}` : '' }),
-        el('td', {}, sets), el('td', { class: 'num', text: fmt(best(r), 2) }), el('td', {}, state));
+        el('td', {}, sets), el('td', { class: 'num', text: fmt(best(r), 2) }),
+        el('td', { class: 'num', title: 'joint 95 % limit on a companion\'s mass, our velocities with Gaia DR4', text: r.joint && r.joint.m95 ? sig(r.joint.m95) : '' }),
+        el('td', {}, r.joint && r.joint.says ? verdictPill(r.joint.says, r.joint.samples) : ''), el('td', {}, state));
     });
     wrap.replaceChildren(el('table', { class: 'data' }, el('thead', {}, head), el('tbody', {}, body)));
   }
@@ -434,6 +450,180 @@ async function showObject(name) {
   if (!window.Plotly) await new Promise((ok) => window.addEventListener('load', ok, { once: true }));
   OPTS.indset = 0;
   drawAll();
+  await showJoint(name, data, view.firstElementChild, (label) => {
+    const i = sets.findIndex((d) => d.label === label);
+    return i < 0 ? null : colourOf(i);
+  });
+}
+
+// ── the velocities with Gaia DR4 ──────────────────────────────────────────
+// the three limits (validated for colour-blind readers on this dark surface);
+//   the orbits are told apart by their shape, in the text's own colour
+const LIMITS = { joint: ['#3987e5', 'joint'], astrometry: ['#c98500', 'Gaia alone'], velocities: ['#d55181', 'velocities alone'] };
+const INK = '#e8eef8';
+
+async function showJoint(name, star, grid, colourOf) {
+  const row = INDEX.objects.find((r) => r.object === name) || {};
+  if (!row.joint) return;
+  let J = CACHE[`${name}.joint`];
+  if (!J) {
+    try { J = await decryptJSON(`data/${encodeURIComponent(name)}.joint.bin`); CACHE[`${name}.joint`] = J; } catch (err) { return; }
+  }
+  if (!grid.isConnected) return;
+  if (J.why) {
+    grid.append(card('s12', 'With Gaia DR4', el('p', { class: 'hint', text: `No joint analysis: ${J.why}.` })));
+    return;
+  }
+  const earth = J.mearth_per_mjup;
+  const mass = (mj) => (mj === null || mj === undefined ? null : mj * earth);
+  const acc = J.acceleration;
+  const tiles = el('div', { class: 'tiles' },
+    tile('Gaia transits', J.transits, `over ${fmt(J.baseline_d, 0)} d`),
+    tile('parallax', `${fmt(J.parallax.value, 3)} mas`, `± ${fmt(J.parallax.error, 3)}, from the epochs`),
+    tile('Gaia jitter', `${fmt(J.jitter_mas, 3)} mas`, 'per transit'),
+    tile('RUWE', J.ruwe ? fmt(J.ruwe, 2) : null, 'Gaia DR4'),
+    tile('host mass used', `${fmt(J.host_msun, 3)} M☉`, 'from its colour and magnitude'),
+    acc ? tile('acceleration', `${fmt(acc.total, 3)} mas/yr²`, `± ${fmt(acc.total_error, 3)} (${fmt(acc.sigma, 1)} σ)`) : null,
+    ...Object.entries(J.jitters).map(([inst, j]) => tile(`jitter, ${inst}`, `${fmt(j, 2)} m/s`)));
+  const pdfs = Object.entries(J.pdfs || {}).map(([what, file]) => el('button', { type: 'button', class: 'button', text: `${what} PDF`, onclick: () => openReport(file) }));
+  const stale = row.published && J.made < row.published;
+  const notes = el('ul', { class: 'notes' }, J.notes.map((n) => el('li', { class: n.kind },
+    el('span', { class: `pill ${{ agree: 'good', differ: 'warn', care: '' }[n.kind]}`, text: { agree: 'agree', differ: 'differ', care: 'note' }[n.kind] }),
+    el('span', { text: n.text }))));
+  const limitPlot = el('div', { class: 'plot' });
+  const gaiaPlot = el('div', { class: 'plot short' });
+  const kimaPlot = el('div', { class: 'plot short' });
+  const limitTable = el('div', { class: 'table-wrap', hidden: true }, limitsTable(J, earth));
+  const flip = el('button', { type: 'button', class: 'button', text: 'table', onclick: () => {
+    limitTable.hidden = !limitTable.hidden; limitPlot.hidden = !limitPlot.hidden; flip.textContent = limitTable.hidden ? 'table' : 'plot'; } });
+  grid.append(
+    card('s12', ['With Gaia DR4', el('span', { class: 'hint', text: `our velocities with the epoch astrometry of Gaia DR4, as gaia-gui does it; made ${J.made.slice(0, 16).replace('T', ' ')}` }),
+      stale ? el('span', { class: 'pill warn', text: 'velocities measured again since: being redone' }) : null, ...pdfs,
+      el('a', { class: 'hint', href: `https://github.com/eartigau/gaucho/tree/main/joint/${encodeURIComponent(name)}`, target: '_blank', text: 'GitHub' })], tiles),
+    card('s12', ['Every result', el('span', { class: 'hint', text: `each analysis as it came out, none chosen over another; they can disagree${J.kima.length ? `. kima: 0 or 1 companion, periods ${sig(J.kima[0].periods[0])} to ${sig(J.kima[0].periods[1])} d, 4 seeds` : ''}` })], notes, resultsTable(J, mass)),
+    card('s12', ['Companion mass limits', el('span', { class: 'hint', text: '95 %: a companion above a line would have been seen; dotted: 99.73 % joint; beyond the MCMC, the bound of Gaia\'s acceleration' }), flip], limitPlot, limitTable),
+    card('s6', ['Gaia\'s periodogram', el('span', { class: 'hint', text: `astrometry alone; highest ${sig(J.peak.period, 4)} d, false alarm ${sig(J.peak.fap, 2)}; dashed: 1 % and 0.1 %` })], gaiaPlot),
+    J.fold ? card('s6', ['kima\'s orbit, folded', el('span', { class: 'hint', text: `the most likely sample at ${sig(J.fold.period, 5)} d, ${J.fold.samples} samples a seed` }),
+      verdictPill(J.kima[J.kima.length - 1].says)], kimaPlot) : null);
+  drawLimits(limitPlot, J, mass);
+  const levels = Object.values(J.peak.levels || {});
+  Plotly.react(gaiaPlot, [{ x: J.periodogram.period, y: J.periodogram.power, type: 'scatter', mode: 'lines', line: { width: 1, color: LIMITS.astrometry[0] },
+    hovertemplate: 'P %{x:.4~g} d<br>Δχ² %{y:.1f}<extra></extra>' }],
+  layout({ shapes: levels.map((y) => ({ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: y, y1: y, line: { dash: 'dash', width: 1, color: 'rgba(232,238,248,0.45)' } })),
+    xaxis: { type: 'log', title: { text: 'period (d)', font: { size: 10 } } }, yaxis: { title: { text: 'Δχ² of an orbit', font: { size: 10 } }, rangemode: 'tozero' } }), PLOT_CONFIG);
+  if (J.fold) {
+    const F = J.fold;
+    // the instruments are numbered from 1; each keeps the colour it has above
+    const first = Math.min(...F.obs);
+    const traces = F.instruments.map((inst, k) => {
+      const at = F.obs.map((o, i) => (o - first === k ? i : -1)).filter((i) => i >= 0);
+      const colour = colourOf(inst) || COLOURS[k % COLOURS.length];
+      return { x: at.map((i) => F.phase[i]), y: at.map((i) => F.y[i]), error_y: { type: 'data', array: at.map((i) => F.err[i]), thickness: 1, width: 0, color: colour },
+        mode: 'markers', type: 'scattergl', name: inst, marker: { size: 5, color: colour }, hovertemplate: `${inst}<br>phase %{x:.3f}<br>%{y:.2f} m/s<extra></extra>` };
+    });
+    traces.push({ x: F.curve.map((_, i) => i / (F.curve.length - 1)), y: F.curve, mode: 'lines', type: 'scatter', name: 'kima', line: { width: 2, color: INK }, hoverinfo: 'skip' });
+    Plotly.react(kimaPlot, traces, layout({ xaxis: { range: [0, 1], title: { text: `phase at P = ${sig(F.period, 5)} d`, font: { size: 10 } } },
+      yaxis: { title: { text: 'velocity (m/s)', font: { size: 10 } } } }), PLOT_CONFIG);
+  }
+}
+
+function steps(bins, key, mass) {
+  const x = [], y = [];
+  bins.forEach((b) => { if (b[key] !== null && b[key] !== undefined && !b.open) { x.push(b.pmin, b.pmax); y.push(mass(b[key]), mass(b[key])); } });
+  return { x, y };
+}
+
+function drawLimits(node, J, mass) {
+  const traces = [];
+  const line = (bins, key, colour, title, more = {}) => {
+    const { x, y } = steps(bins, key, mass);
+    if (!x.length) return;
+    traces.push({ x, y, mode: 'lines', type: 'scatter', name: title, line: Object.assign({ width: 2, color: colour }, more.line || {}), showlegend: more.legend !== false,
+      hovertemplate: `${title}<br>%{x:.3~g} d: < %{y:.3~g} M⊕<extra></extra>` });
+  };
+  for (const key of ['velocities', 'astrometry', 'joint']) line(J.limits[key], 'm95', LIMITS[key][0], LIMITS[key][1]);
+  line(J.limits.joint, 'm99', LIMITS.joint[0], 'joint, 99.73 %', { line: { width: 1, dash: 'dot' } });
+  line(J.limits.acceleration, 'm95', LIMITS.astrometry[0], 'Gaia\'s acceleration', { line: { width: 2, dash: 'dash' } });
+  const marks = (list, title, symbol, label) => {
+    const good = list.filter((o) => o.p && o.m);
+    if (!good.length) return;
+    traces.push({ x: good.map((o) => o.p), y: good.map((o) => mass(o.m)), mode: label ? 'markers+text' : 'markers', type: 'scatter', name: title,
+      text: good.map((o) => o.name), textposition: 'bottom center', textfont: { size: 10, color: INK },
+      marker: { size: 10, symbol, color: good.map((o) => (o.faint ? 'rgba(232,238,248,0.45)' : INK)), line: { width: 2, color: good.map((o) => (o.faint ? 'rgba(232,238,248,0.45)' : INK)) } },
+      error_x: { type: 'data', symmetric: false, array: good.map((o) => o.hi || 0), arrayminus: good.map((o) => o.lo || 0), thickness: 1, width: 0, color: 'rgba(232,238,248,0.45)' },
+      hovertemplate: '%{text}<br>%{x:.5~g} d, %{y:.3~g} M⊕<extra></extra>' });
+  };
+  marks((J.planets || []).map((p) => ({ p: p.period, m: p.mass_mjup, name: p.name })), 'published', 'diamond', true);
+  const el0 = J.orbit.elements || {};
+  if (el0.Mc) marks([{ p: J.orbit.period, m: el0.Mc.best, name: 'Gaia\'s orbit alone' }], 'Gaia\'s orbit', 'square-open', false);
+  J.kima.forEach((run, r) => marks(run.seeds.filter((s) => s.companion).map((s) => ({ p: s.companion.P[0], lo: s.companion.P[1], hi: s.companion.P[2], m: s.mass_mjup,
+    faint: !run.converged, name: `kima, ${run.samples} samples, seed ${s.seed}${run.converged ? '' : ' (not converged)'}` })),
+  `kima, ${run.samples} samples`, r ? 'triangle-up-open' : 'circle-open', false));
+  const shapes = [], annotations = [];
+  // the masses of the periods shown (the acceleration's go on to 1e6 d)
+  const ys = traces.flatMap((t) => t.y.filter((v, i) => v > 0 && t.x[i] <= 1e5));
+  const top = Math.max(...ys);
+  const low = Math.min(...ys);
+  for (const [m, word] of [[1, '1 M⊕'], [13 * J.mearth_per_mjup, '13 M♃']]) {
+    if (m > top || m < low) continue;
+    shapes.push({ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: m, y1: m, line: { width: 1, color: 'rgba(232,238,248,0.25)' } });
+    annotations.push({ xref: 'paper', x: 1, xanchor: 'right', y: Math.log10(m), yanchor: 'bottom', text: word, showarrow: false, font: { size: 10, color: '#a8b4ca' } });
+  }
+  Plotly.react(node, traces, layout({ shapes, annotations, hovermode: 'closest',
+    xaxis: { type: 'log', range: [0, 5], title: { text: 'period (d)', font: { size: 10 } } },
+    yaxis: { type: 'log', range: [Math.log10(low) - 0.35, Math.log10(top) + 0.1], title: { text: 'companion mass (M⊕)', font: { size: 10 } } } }), PLOT_CONFIG);
+}
+
+function limitsTable(J, earth) {
+  const at = (bins, p) => { const b = bins.find((o) => o.pmin <= p && p < o.pmax); return b && b.m95 !== null ? sig(b.m95 * earth) : ''; };
+  const head = el('tr', {}, ['period (d)', 'joint 95 %', 'joint 99.73 %', 'Gaia alone', 'velocities alone', ''].map((h) => el('th', { text: h })));
+  const rows = J.limits.joint.map((b) => { const mid = Math.sqrt(b.pmin * b.pmax); return el('tr', {},
+    el('td', { class: 'mono', text: `${sig(b.pmin)} to ${sig(b.pmax)}` }), el('td', { class: 'num', text: sig(b.m95 * earth) }), el('td', { class: 'num', text: sig(b.m99 * earth) }),
+    el('td', { class: 'num', text: at(J.limits.astrometry, mid) }), el('td', { class: 'num', text: at(J.limits.velocities, mid) }),
+    el('td', {}, b.signal ? el('span', { class: 'pill warn', text: 'away from zero' }) : '')); });
+  return el('table', { class: 'data' }, el('thead', {}, head), el('tbody', {}, rows));
+}
+
+function resultsTable(J, mass) {
+  const pm = (v) => (v ? `${sig(v[0], 4)} (−${sig(v[1], 2)} +${sig(v[2], 2)})` : '');
+  const rows = [];
+  const add = (what, data, p, k, e, m, strength, reading) => rows.push(el('tr', {}, el('td', { text: what }), el('td', { text: data }), el('td', { class: 'num', text: p || '' }),
+    el('td', { class: 'num', text: k || '' }), el('td', { class: 'num', text: e || '' }), el('td', { class: 'num', text: m || '' }), el('td', { class: 'mono', text: strength || '' }),
+    el('td', {}, reading || '')));
+  const word = (text, cls = '') => el('span', { class: `pill ${cls}`, text });
+  for (const p of J.planets || []) {
+    add(p.name, `published ${p.year}`, sig(p.period, 6), sig(p.k), sig(p.e, 2), `${sig(mass(p.mass_mjup))}${/sin/i.test(p.mass_is || '') ? ' (m sin i)' : ''}`,
+      p.transits ? 'transits' : '', el('span', { class: 'hint', text: 'NASA Exoplanet Archive, composite parameters' }));
+  }
+  add('highest peak', 'Gaia alone', sig(J.peak.period, 5), '', '', '', `false alarm ${sig(J.peak.fap, 2)}`, word(J.peak.fap < 0.01 ? 'significant' : 'nothing', J.peak.fap < 0.01 ? 'good' : ''));
+  const o = J.orbit.elements;
+  if (o) {
+    const r = (x) => (x ? `${sig(x.best, 4)} (${sig(x.lo, 4)} to ${sig(x.hi, 4)})` : '');
+    add('orbit at that peak', 'Gaia alone', r(o.P), '', r(o.e), o.Mc ? `${sig(mass(o.Mc.best))} (${sig(mass(o.Mc.lo))} to ${sig(mass(o.Mc.hi))})` : '', o.i ? `i ${sig(o.i.best)}°` : '', '');
+  } else add('orbit at that peak', 'Gaia alone', '', '', '', '', '', el('span', { class: 'hint', text: J.orbit.said }));
+  if (J.acceleration) {
+    const a = J.acceleration;
+    add('acceleration', 'Gaia alone', '', '', '', '', `${sig(a.total)} ± ${sig(a.total_error, 2)} mas/yr²`, word(a.sigma >= 3 ? `${fmt(a.sigma, 1)} σ` : `none, ${fmt(a.sigma, 1)} σ`, a.sigma >= 3 ? 'good' : ''));
+  }
+  const v = J.velocities;
+  add('highest peak', 'velocities alone', sig(v.period, 5), '', '', '', v.fap === null || v.fap === undefined ? '' : `false alarm ${sig(v.fap, 2)}`,
+    v.period ? word(v.fap < 0.01 ? 'significant' : 'nothing', v.fap < 0.01 ? 'good' : '') : el('span', { class: 'hint', text: 'too few nights' }));
+  for (const b of J.limits.joint.filter((q) => q.signal)) {
+    add('limits away from zero', 'joint', `${sig(b.pmin)} to ${sig(b.pmax)}`, '', '', `< ${sig(mass(b.m95))}`, '95 % limit of that bin', word('a signal, or activity'));
+  }
+  for (const run of J.kima) {
+    for (const s of run.seeds) {
+      const c = s.companion || {};
+      // fewer than 300 effective samples: nothing to read in that seed
+      const said = s.ess < 300 ? 'too few samples' : `Bayes factor ${s.factor ? sig(s.factor) : `> ${s.ess}`}`;
+      add(`kima, ${run.samples} samples, seed ${s.seed}`, 'joint', pm(c.P), pm(c.K), c.e ? sig(c.e[0], 2) : '', s.mass_mjup ? sig(mass(s.mass_mjup)) : '',
+        `ln Z ${fmt(s.evidence, 1)}, ${said}, ESS ${s.ess}`, s.seed === run.best ? el('span', { class: 'row' }, word('best seed'), verdictPill(run.says, run.samples)) : '');
+    }
+  }
+  const head = el('tr', {}, ['result', 'from', 'period (d)', 'K (m/s)', 'e', 'mass (M⊕)', 'strength', 'reading'].map((h) => el('th', { text: h })));
+  const used = el('p', { class: 'hint', text: `velocities used: ${v.sets.filter((q) => q.nights).map((q) => `${q.name} ${q.nights} nights`).join(', ')}`
+    + (v.sets.some((q) => !q.nights) ? `; left out (the same spectra, or too few): ${v.sets.filter((q) => !q.nights).map((q) => q.name).join(', ')}` : '') });
+  return el('div', {}, el('div', { class: 'table-wrap' }, el('table', { class: 'data' }, el('thead', {}, head), el('tbody', {}, rows))), used);
 }
 
 function datasetsTable(data, obj) {
