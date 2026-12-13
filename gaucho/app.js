@@ -141,6 +141,33 @@ function verdictPill(says, samples) {
   const [word, cls] = SAYS[says] || [says, ''];
   return el('span', { class: `pill ${cls}`, title: samples ? `kima, ${samples} samples a seed` : null, text: word });
 }
+// a planet published, in a word: its name's end and its period
+function planetBadge(p) {
+  return el('span', { class: 'badge planet', title: `${p.name}: P ${sig(p.period, 6)} d${p.k ? `, K ${sig(p.k)} m/s` : ''}${p.transits ? ', transits' : ''}; ${p.reference || p.source}${p.status === 'confirmed' ? '' : `; ${p.status}`}`,
+    text: `${p.name.split(' ').pop()} ${sig(p.period, 3)} d${p.status === 'confirmed' ? '' : ' ?'}` });
+}
+// the two one-day aliases of a period (sidereal day)
+const dayAliases = (p) => [1 / Math.abs(1 / p - 1.00273791), 1 / (1 / p + 1.00273791)];
+function planetsCard(row, fold) {
+  const asked = INDEX.planets_asked;
+  const planets = row.planets || [];
+  const title = ['Published planets', el('span', { class: 'hint', text: `NASA Exoplanet Archive and exoplanet.eu${asked ? `, asked ${asked}` : ': not asked yet'}; as published, whatever our own results say` })];
+  if (!planets.length) return card('s12', title, el('p', { class: 'hint', text: asked ? 'None published.' : 'Not known yet.' }));
+  const head = el('tr', {}, ['planet', 'period (d)', 'K (m/s)', 'e', 'mass (M⊕)', 'transits', 'one-day aliases of the period (d)', 'published', 'status', ''].map((h) => el('th', { text: h })));
+  const body = planets.map((p) => el('tr', {}, el('td', {}, el('strong', { text: p.name })), el('td', { class: 'num', text: p.period ? `${sig(p.period, 7)}${p.period_err ? ` ± ${sig(p.period_err, 2)}` : ''}` : '' }),
+    el('td', { class: 'num', text: sig(p.k) }), el('td', { class: 'num', text: sig(p.e, 2) }),
+    el('td', { class: 'num', text: p.mass_mjup ? `${sig(p.mass_mjup * INDEX.mearth_per_mjup)}${/sin/i.test(p.mass_is || '') ? ' (m sin i)' : ''}` : '' }), el('td', { text: p.transits ? 'yes' : 'no' }),
+    el('td', { class: 'mono', text: p.period ? dayAliases(p.period).map((a) => sig(a, 4)).join(', ') : '' }),
+    el('td', {}, p.url ? el('a', { href: p.url, target: '_blank', text: p.reference || `${p.source} (${p.year})` }) : (p.reference || p.source)),
+    el('td', {}, el('span', { class: `pill ${p.status === 'confirmed' ? 'good' : 'warn'}`, text: p.status })),
+    el('td', {}, p.period && fold ? el('button', { type: 'button', class: 'button', text: 'fold', onclick: () => fold(p.period) }) : '')));
+  return card('s12', title, el('div', { class: 'table-wrap' }, el('table', { class: 'data' }, el('thead', {}, head), el('tbody', {}, body))));
+}
+function analysisCard(a) {
+  return card('s12', [a.title, el('span', { class: 'hint', text: a.date }), a.figure ? el('button', { type: 'button', class: 'button', text: 'figure PDF', onclick: () => openReport(a.figure) }) : null,
+    el('a', { class: 'hint', href: `https://github.com/eartigau/gaucho/tree/main/analyses/${encodeURIComponent(a.folder)}`, target: '_blank', text: 'GitHub' })],
+  el('ul', { class: 'notes' }, (a.text || []).map((line) => el('li', {}, el('span', { text: line })))));
+}
 const STAGES = { new: ['queued', ''], linked: ['queued', ''], fetching: ['archives', 'run'],
   fetched: ['LBL', 'run'], published: ['done', 'good'], nothing: ['too few spectra', ''] };
 
@@ -164,6 +191,7 @@ function showIndex() {
     tile('published', done, `${rows.filter((r) => !r.published && r.stage !== 'nothing').length} to come`),
     census.targets ? tile('census', `${census.asked} / ${census.targets}`, `archives asked; ${census.nothing} with nothing`) : null,
     tile('LBL runs going', running), tile('LBL runs failed', failed),
+    tile('with published planets', rows.filter((r) => (r.planets || []).length).length, `${rows.reduce((n, r) => n + (r.planets || []).length, 0)} planets, asked ${INDEX.planets_asked || 'not yet'}`),
     tile('with Gaia DR4', rows.filter((r) => r.joint && r.joint.m95).length, 'joint limits and kima'),
     tile('SPIRou nights', rows.reduce((n, r) => n + ((r.survey.SPIROU || {}).n_nights || 0), 0)),
     tile('NIRPS nights', rows.reduce((n, r) => n + ((r.survey.NIRPS_HE || {}).n_nights || 0), 0)));
@@ -184,7 +212,7 @@ function showIndex() {
   const columns = [
     ['object', 'object'], ['spt', 'type'], ['teff', 'Teff'], ['mass', 'mass (M☉)'], ['dist', 'd (pc)'],
     ['spirou', 'SPIRou n / nights'], ['nirps', 'NIRPS n / nights'], ['datasets', 'datasets'],
-    ['robust', 'best robust rms'], ['m95', 'limit at 100 d (M⊕)'], ['kima', 'kima'], ['state', 'state']];
+    ['planets', 'published planets'], ['robust', 'best robust rms'], ['m95', 'limit at 100 d (M⊕)'], ['kima', 'kima'], ['state', 'state']];
   function value(r, key) {
     if (key === 'dist') return dist(r.plx);
     if (key === 'mass') return r.census ? (r.census.mass || 0) : 99;
@@ -193,6 +221,7 @@ function showIndex() {
     if (key === 'datasets') return r.datasets.length;
     if (key === 'robust') { const v = best(r); return v === null ? Infinity : v; }
     if (key === 'state') return r.stage || '';
+    if (key === 'planets') return -(r.planets || []).length;
     if (key === 'm95') return r.joint && r.joint.m95 ? r.joint.m95 : Infinity;
     if (key === 'kima') return (r.joint && r.joint.says) || '~';
     return r[key];
@@ -203,7 +232,7 @@ function showIndex() {
   }
   function drawTable() {
     const words = FILTER.toLowerCase().split(/\s+/).filter(Boolean);
-    let list = rows.filter(SAMPLES[SAMPLE][1]).filter((r) => words.every((w) => [r.object, r.spt || '', r.stage || '', (r.joint || {}).says || '', ...(r.census ? r.census.members : []),
+    let list = rows.filter(SAMPLES[SAMPLE][1]).filter((r) => words.every((w) => [r.object, r.spt || '', r.stage || '', (r.joint || {}).says || '', (r.planets || []).length ? 'planet published' : '', ...(r.planets || []).map((p) => p.name), ...(r.census ? r.census.members : []),
       ...r.datasets.map((d) => d.label)].join(' ').toLowerCase().includes(w)));
     list = list.slice().sort((a, b) => {
       const x = value(a, SORT.key), y = value(b, SORT.key);
@@ -229,7 +258,7 @@ function showIndex() {
         el('td', { class: 'num', text: fmt(dist(r.plx), 1) }),
         el('td', { class: 'num', text: s.n_files ? `${s.n_files} / ${s.n_nights}` : '' }),
         el('td', { class: 'num', text: n.n_files ? `${n.n_files} / ${n.n_nights}` : '' }),
-        el('td', {}, sets), el('td', { class: 'num', text: fmt(best(r), 2) }),
+        el('td', {}, sets), el('td', {}, (r.planets || []).map(planetBadge)), el('td', { class: 'num', text: fmt(best(r), 2) }),
         el('td', { class: 'num', title: 'joint 95 % limit on a companion\'s mass, our velocities with Gaia DR4', text: r.joint && r.joint.m95 ? sig(r.joint.m95) : '' }),
         el('td', {}, r.joint && r.joint.says ? verdictPill(r.joint.says, r.joint.samples) : ''), el('td', {}, state));
     });
@@ -291,11 +320,13 @@ async function showObject(name) {
   let first = Infinity, last = -Infinity;
   sets.forEach((d) => { const s = (seriesOf(d, 'night', 'pca2d') || {}).stats || {}; if (s.first) first = Math.min(first, s.first); if (s.last) last = Math.max(last, s.last); });
   const simbad = target.main || star.object;
+  const row = INDEX.objects.find((r) => r.object === name) || {};
   const tiles = el('div', { class: 'tiles' },
     tile('object', star.object, target.main && target.main !== star.object ? target.main : null),
     tile('spectral type', star.spt || target.sp_type), tile('Teff (APERO)', star.teff ? `${fmt(star.teff, 0)} K` : null),
     star.census ? tile('mass', listed.mass ? `${fmt(listed.mass, 3)} M☉` : 'brown dwarf', `${listed.members.join(' + ')} (Kirkpatrick et al. 2024)`) : null,
     tile('distance', plx ? `${fmt(dist(plx), 2)} pc` : null, plx ? `parallax ${fmt(plx, 2)} mas` : null),
+    tile('published planets', (row.planets || []).length || 'none', (row.planets || []).map((p) => `${p.name.split(' ').pop()} ${sig(p.period, 3)} d`).join(', ')),
     tile('datasets', sets.length, sets.map((d) => d.label).join(', ')),
     tile('nights (all)', nights, Number.isFinite(first) ? `${rjdToDate(first)} → ${rjdToDate(last)}` : null),
     tile('TIC', target.tic), tile('position', target.ra ? `${fmt(target.ra, 4)} ${fmt(target.dec, 4)}` : null, 'degrees, J2000'));
@@ -332,8 +363,10 @@ async function showObject(name) {
   view.replaceChildren(el('div', { class: 'grid' },
     card('s12', [el('a', { href: '#/', text: '← all objects' }), el('span', { text: star.object }),
       simbad ? el('a', { class: 'hint', href: `https://simbad.cds.unistra.fr/simbad/sim-id?Ident=${encodeURIComponent(simbad)}`, target: '_blank', text: 'SIMBAD' }) : null], tiles),
+    planetsCard(row, (p) => { OPTS.period = p; periodInput.value = sig(p, 7); drawFold(); foldPlot.scrollIntoView({ behavior: 'smooth', block: 'center' }); }),
+    ...(row.analyses || []).map(analysisCard),
     card('s12', ['Radial velocities', el('span', { class: 'hint', text: 'each dataset less its weighted mean; click a name in the legend to hide it' }), buttons], rvPlot, legend),
-    card('s6', ['Periodogram', pgSelect, el('span', { class: 'hint', text: 'GLS of the nightly velocities; dashed: 1 % and 0.1 % false alarm' })], pgPlot),
+    card('s6', ['Periodogram', pgSelect, el('span', { class: 'hint', text: `GLS of the nightly velocities; dashed: 1 % and 0.1 % false alarm${(row.planets || []).length ? '; vertical: the published periods, dotted: their one-day aliases' : ''}` })], pgPlot),
     card('s6', ['Folded', periodInput, el('span', { class: 'hint', text: 'at the period typed, else the highest peak' })], foldPlot),
     card('s6', ['Indicator against time', indSet, indCol], indPlot),
     card('s6', ['Indicator against velocity'], indRv),
@@ -379,11 +412,23 @@ async function showObject(name) {
     const pg = currentPeriodogram();
     if (!pg) { Plotly.react(pgPlot, [], layout({ annotations: [{ text: 'too few nights', showarrow: false, xref: 'paper', yref: 'paper', x: 0.5, y: 0.5 }] }), PLOT_CONFIG); return; }
     const shapes = (pg.fap || []).map((y) => ({ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: y, y1: y, line: { dash: 'dash', width: 1, color: '#ffb454' } }));
+    const names = [];
+    const published = (row.planets || []).filter((p) => p.period);
+    const inside = (p) => p >= pg.period[0] && p <= pg.period[pg.period.length - 1];
+    for (const p of published) {
+      const at = (x, dash, colour) => shapes.push({ type: 'line', yref: 'paper', x0: x, x1: x, y0: 0, y1: 1, line: { dash, width: 1, color: colour } });
+      if (inside(p.period)) {
+        at(p.period, 'solid', 'rgba(232,238,248,0.7)');
+        names.push({ text: p.name.split(' ').pop(), showarrow: false, x: Math.log10(p.period), y: 1, yref: 'paper', xanchor: 'left', yanchor: 'top', font: { size: 10 } });
+      }
+      // with many planets the aliases would fill the plot
+      if (published.length <= 3) dayAliases(p.period).filter(inside).forEach((x) => at(x, 'dot', 'rgba(232,238,248,0.45)'));
+    }
     Plotly.react(pgPlot, [{ x: pg.period, y: pg.power, type: 'scatter', mode: 'lines', line: { width: 1, color: '#62c2ff' },
       hovertemplate: 'P %{x:.4f} d<br>power %{y:.3f}<extra></extra>' }],
     layout({ shapes, xaxis: { type: 'log', title: { text: 'period (d)', font: { size: 10 } } },
       yaxis: { title: { text: 'GLS power', font: { size: 10 } } },
-      annotations: [{ text: `highest: ${fmt(pg.best, 3)} d`, showarrow: false, xref: 'paper', yref: 'paper', x: 1, y: 1, xanchor: 'right', yanchor: 'top', font: { size: 10 } }] }), PLOT_CONFIG);
+      annotations: [...names, { text: `highest: ${fmt(pg.best, 3)} d`, showarrow: false, xref: 'paper', yref: 'paper', x: 1, y: 1, xanchor: 'right', yanchor: 'top', font: { size: 10 } }] }), PLOT_CONFIG);
     pgPlot.removeAllListeners && pgPlot.removeAllListeners('plotly_click');
     pgPlot.on('plotly_click', (ev) => { OPTS.period = ev.points[0].x; periodInput.value = fmt(OPTS.period, 5); drawFold(); });
     if (!OPTS.period) drawFold();

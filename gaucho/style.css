@@ -82,6 +82,7 @@ table.data th.sorted::after { content: " \25BE"; }
 table.data th.sorted.up::after { content: " \25B4"; }
 .badge { display: inline-block; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; margin: 0 2px 1px 0; font-size: 10px; }
 .badge.lbl { border-color: rgba(98, 194, 255, 0.45); }
+.badge.planet { border-color: rgba(108, 226, 173, 0.6); color: var(--good); }
 .badge.arch { border-color: rgba(255, 180, 84, 0.45); }
 
 .plot { width: 100%; height: 340px; }
