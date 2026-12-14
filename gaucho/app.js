@@ -247,7 +247,7 @@ function showIndex() {
       class: `button ${SHOWN === key ? 'on' : ''}`, text: name, onclick: () => { SHOWN = key; drawSamples(); drawTable(); } })));
   }
   view.append(el('div', { class: 'grid' },
-    card('s12', ['GAUCHO', el('span', { class: 'hint', text: `every object below ${census.mass} M☉ within 20 pc, with the masses of Kirkpatrick et al. (2024): its velocities when it has some, its epochs of Gaia DR4; a row opens its page` })],
+    card('s12', ['GAUCHO', el('span', { class: 'hint', text: `every object below ${census.mass} M☉ within 20 pc, and Proxima (0.150 M☉), with the masses of Kirkpatrick et al. (2024): its velocities when it has some, its epochs of Gaia DR4; a row opens its page` })],
       tiles),
     card('s12', ['Objects', samples, filter, count], wrap)));
 
