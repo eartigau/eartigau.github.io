@@ -900,9 +900,9 @@ async function showAstro(name, row, grid) {
     orbitCards.push(
       card('s4', ['The orbit on the sky', el('span', { class: 'hint', text: 'the photocentre about its centre; bars: the transits along their scans; hollow: outliers' })], skyPlot),
       card('s8', ['The orbit, folded', el('span', { class: 'hint', text: `along the scans at ${sig(E.P.best, 5)} d, the star's motion taken off; crosses: the orbit at each transit, whose scan has its own direction` })], foldPlot),
-      card('s4', ['Elements', el('span', { class: 'hint', text: O.mcmc && O.mcmc.n_eff ? `${fmt(O.mcmc.n_eff, 0)} effective samples` : '' })], el('div', { class: 'table-wrap' }, table),
+      card('s5', ['Elements', el('span', { class: 'hint', text: O.mcmc && O.mcmc.n_eff ? `${fmt(O.mcmc.n_eff, 0)} effective samples` : '' })], el('div', { class: 'table-wrap' }, table),
         el('p', { class: 'hint', text: `ΔBIC ${fmt(O.stats.dbic, 1)} against the single star; jitter ${fmt(O.stats.jitter_single, 3)} → ${fmt(O.stats.jitter_orbit, 3)} mas; O−C ${fmt(O.stats.oc_rms, 3)} mas, χ²/ν ${fmt(O.stats.oc_chi2_red, 2)}; ${O.outliers} outlier transits. What it leaves: highest peak ${sig(O.rest.best, 4)} d, false alarm ${sig(O.rest.fap, 2)}. ${O.signals[0].note || ''}` })),
-      card('s8', ['Folded in right ascension and declination', el('span', { class: 'hint', text: 'the transits whose scan sees each direction (projection above 0.25): the orbit plus what is left over the projection' })], radecPlot));
+      card('s7', ['Folded in right ascension and declination', el('span', { class: 'hint', text: 'the transits whose scan sees each direction (projection above 0.25): the orbit plus what is left over the projection' })], radecPlot));
   }
   put(grid,
     card('s12', ['Gaia DR4 alone', verdict, el('span', { class: 'hint', text: `the epoch astrometry analysed as gaia-gui does it; made ${A.made.slice(0, 16).replace('T', ' ')}` }), ...pdfs], tiles, scrollBox(el('ul', { class: 'notes' }, says.map((line) => el('li', {}, el('span', { text: line }))))), el('div', { class: 'table-wrap' }, models)),
@@ -953,7 +953,7 @@ function drawOrbit(Q, skyPlot, foldPlot, radecPlot) {
   };
   const base = layout({});
   Plotly.react(radecPlot, [...along(Q.dra, X.sin, Q.curve.dra, 'Δα*', blue, 'y'), ...along(Q.ddec, X.cos, Q.curve.ddec, 'Δδ', amber, 'y2')],
-    layout({ xaxis: { range: [0, 1], title: { text: 'phase (mean anomaly)', font: { size: 10 } } }, yaxis: { domain: [0.52, 1], title: { text: 'Δα* (mas)', font: { size: 10 } } },
+    layout({ xaxis: { range: [0, 1], anchor: 'y2', title: { text: 'phase (mean anomaly)', font: { size: 10 } } }, yaxis: { domain: [0.52, 1], title: { text: 'Δα* (mas)', font: { size: 10 } } },
       yaxis2: Object.assign({}, base.yaxis, { domain: [0, 0.48], title: { text: 'Δδ (mas)', font: { size: 10 } } }) }), PLOT_CONFIG);
 }
 
@@ -1004,7 +1004,7 @@ async function showDetections() {
   // the planets published
   known.append(el('table', { class: 'data' }, el('thead', {}, el('tr', {}, ['planet', 'period (d)', 'K (m/s)', 'mass (M⊕)', 'seen here'].map((h) => el('th', { text: h })))), el('tbody', {}, D.planets.map((p) => el('tr', {},
     el('td', {}, el('a', { href: `#/o/${encodeURIComponent(p.object)}`, text: p.name })), el('td', { class: 'num', text: sig(p.period, 5) }), el('td', { class: 'num', text: sig(p.k) }), el('td', { class: 'num', text: p.mass_mjup ? sig(p.mass_mjup * earth) : '' }),
-    el('td', {}, p.seen.length ? el('span', { class: 'pill good', text: p.seen.map((s) => `${sig(s.period, 4)} d${s.k ? `, ${sig(s.k)} m/s` : ''}`)[0] }) : p.alias.length ? el('span', { class: 'pill warn', text: `at its alias, ${sig(p.alias[0], 4)} d` }) : el('span', { class: 'hint', text: p.searched ? (p.transits && !p.k ? 'no (known by its transits)' : 'no') : 'velocities not searched: none, too few, or being measured' })))))));
+    el('td', {}, p.seen.length ? el('span', { class: 'pill good', text: p.seen.map((s) => `${sig(s.period, 4)} d${s.k ? `, ${sig(s.k)} m/s` : ''}`)[0] }) : p.alias.length ? el('span', { class: 'pill warn', text: `at its alias, ${sig(p.alias[0], 4)} d` }) : el('span', { class: 'hint', text: p.searched ? (p.transits && !p.k ? 'no (known by its transits)' : 'no') : 'not searched', title: 'no velocities, too few nights, or still being measured' })))))));
   const SOURCES = [...new Set(all.map((d) => d.source))];
   const columns = [['object', 'object'], ['mass', 'host (M☉)'], ['source', 'from'], ['period', 'period (d)'], ['k', 'K (m/s)'], ['m', 'mass (M⊕)'], ['g', 'a₀ (mas), |g| (mas/yr²)'], ['fap', 'false alarm'], ['reading', 'can be'], ['notes', 'what is known'], ['data', 'data']];
   const massOf = (d) => (d.mass_mjup ? d.mass_mjup * earth : d.msini);

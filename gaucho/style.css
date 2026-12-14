@@ -67,7 +67,8 @@ main { position: relative; z-index: 1; padding: 6px 8px; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 4px; }
 .stat { border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; background: rgba(4, 8, 16, 0.35); }
 .stat .label { font-size: 9px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
-.stat .value { font-size: 13px; }
+.stat { min-width: 0; }
+.stat .value { font-size: 13px; overflow-wrap: anywhere; }
 .stat .sub { font-size: 10px; color: var(--muted); }
 
 input[type=text], input[type=number], select { font: 11px "IBM Plex Mono", monospace; padding: 1px 4px; border-radius: 5px; border: 1px solid var(--line); background: rgba(4, 8, 16, 0.8); color: var(--text); }
