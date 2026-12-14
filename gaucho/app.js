@@ -87,6 +87,7 @@ function route() {
   const hash = decodeURIComponent(location.hash || '#/');
   const match = hash.match(/^#\/o\/(.+)$/);
   if (match) showObject(match[1]);
+  else if (hash === '#/completeness') showCompleteness();
   else showIndex();
 }
 
@@ -192,6 +193,8 @@ function showIndex() {
     census.targets ? tile('census', `${census.asked} / ${census.targets}`, `archives asked; ${census.nothing} with nothing`) : null,
     tile('LBL runs going', running), tile('LBL runs failed', failed),
     tile('with published planets', rows.filter((r) => (r.planets || []).length).length, `${rows.reduce((n, r) => n + (r.planets || []).length, 0)} planets, asked ${INDEX.planets_asked || 'not yet'}`),
+    INDEX.completeness ? el('a', { class: 'stat link', href: '#/completeness' }, el('div', { class: 'label', text: 'completeness' }),
+      el('div', { class: 'value', text: `${INDEX.completeness} stars` }), el('div', { class: 'sub', text: 'injection and recovery →' })) : null,
     tile('with Gaia DR4', rows.filter((r) => r.joint && r.joint.m95).length, 'joint limits and kima'),
     tile('SPIRou nights', rows.reduce((n, r) => n + ((r.survey.SPIROU || {}).n_nights || 0), 0)),
     tile('NIRPS nights', rows.reduce((n, r) => n + ((r.survey.NIRPS_HE || {}).n_nights || 0), 0)));
@@ -357,6 +360,9 @@ async function showObject(name) {
   sets.forEach((d, i) => indSet.append(el('option', { value: String(i), text: d.label })));
   const indCol = el('select', { onchange: () => { OPTS.indicator = indCol.value; drawIndicator(); } });
 
+  // our LBL datasets that have both: the distributions side by side
+  const both = sets.filter((d) => d.series.pca2d_night && d.series.delivered_night);
+  const histPlots = both.map((d) => [d, el('div', { class: 'plot hist', id: `hist_${d.label}` }), el('p', { class: 'hint' })]);
   const table = datasetsTable(data, star.object);
   const problems = data.datasets.filter((d) => d.state === 'failed' || !d.series || !Object.keys(d.series).length);
 
@@ -368,6 +374,8 @@ async function showObject(name) {
     card('s12', ['Radial velocities', el('span', { class: 'hint', text: 'each dataset less its weighted mean; click a name in the legend to hide it' }), buttons], rvPlot, legend),
     card('s6', ['Periodogram', pgSelect, el('span', { class: 'hint', text: `GLS of the nightly velocities; dashed: 1 % and 0.1 % false alarm${(row.planets || []).length ? '; vertical: the published periods, dotted: their one-day aliases' : ''}` })], pgPlot),
     card('s6', ['Folded', periodInput, el('span', { class: 'hint', text: 'at the period typed, else the highest peak' })], foldPlot),
+    both.length ? card('s12', ['Velocities as delivered and after PCA2D', el('span', { class: 'hint', text: 'the distribution of the velocities of each instrument about their median, both in the same bins; per night or per exposure as chosen above' })],
+      el('div', { class: 'hists' }, histPlots.map(([d, plot, said]) => el('div', {}, el('div', { class: 'label', text: d.label }), plot, said)))) : null,
     card('s6', ['Indicator against time', indSet, indCol], indPlot),
     card('s6', ['Indicator against velocity'], indRv),
     card('s12', ['Datasets', el('span', { class: 'hint', text: 'numbers of the nightly series (after PCA2D for our LBL when it ran); the tables are in the GitHub repository' })], table),
@@ -491,14 +499,197 @@ async function showObject(name) {
     layout({ xaxis: { title: { text: name, font: { size: 10 } } }, yaxis: { title: { text: 'velocity - mean (m/s)', font: { size: 10 } } } }), PLOT_CONFIG);
   }
 
-  function drawAll() { drawRV(); drawPeriodogram(); drawFold(); fillIndicators(); drawIndicator(); }
+  function drawHistograms() {
+    const median = (a) => { const s = a.slice().sort((x, y) => x - y); const n = s.length; return n % 2 ? s[(n - 1) / 2] : 0.5 * (s[n / 2 - 1] + s[n / 2]); };
+    for (const [d, plot, said] of histPlots) {
+      const held = [['delivered', 'as delivered', LIMITS.astrometry[0]], ['pca2d', 'after PCA2D', LIMITS.joint[0]]].map(([flavour, title, colour]) => {
+        const { v } = arrays(d.series[`${flavour}_${OPTS.per}`]);
+        const m = median(v);
+        return { title, colour, v: v.map((x) => x - m), stats: d.series[`${flavour}_${OPTS.per}`].stats };
+      });
+      // the same bins for both: the range of the bulk (what lies beyond is
+      //   counted in the last ones), half the smaller robust scatter wide
+      const robust = held.map((h) => 1.4826 * median(h.v.map(Math.abs)));
+      const reach = Math.max(4 * Math.max(...robust), 1);
+      const size = Math.max(Math.min(...robust.filter((x) => x > 0), reach) / 2, reach / 40);
+      const n = Math.ceil(reach / size), edge = n * size;
+      const x = Array.from({ length: 2 * n }, (_, i) => -edge + (i + 0.5) * size);
+      let out = 0;
+      const traces = held.map((h) => {
+        const y = new Array(2 * n).fill(0);
+        h.v.forEach((one) => { if (Math.abs(one) > edge) out++; y[Math.min(2 * n - 1, Math.max(0, Math.floor((one + edge) / size)))]++; });
+        return { type: 'scatter', mode: 'lines', x, y, name: h.title, line: { shape: 'hvh', width: 2, color: h.colour }, fill: 'tozeroy', fillcolor: `rgba(${[1, 3, 5].map((i) => parseInt(h.colour.slice(i, i + 2), 16)).join(',')},0.18)`, hovertemplate: `${h.title}<br>%{x:.1f} m/s: %{y}<extra></extra>` };
+      });
+      Plotly.react(plot, traces, layout({ margin: { l: 34, r: 6, t: 6, b: 32 }, xaxis: { range: [-edge, edge], title: { text: 'velocity - median (m/s)', font: { size: 10 } } },
+        yaxis: { rangemode: 'tozero', title: { text: OPTS.per === 'night' ? 'nights' : 'exposures', font: { size: 10 } } } }), PLOT_CONFIG);
+      said.textContent = held.map((h, i) => `${h.title}: ${h.v.length} points, rms ${fmt(h.stats.rms, 2)}, robust ${fmt(robust[i], 2)}, median error ${fmt(h.stats.median_err, 2)} m/s`).join(' · ')
+        + (out ? ` · ${out} beyond the plot, in its end bins` : '');
+    }
+  }
+
+  function drawAll() { drawHistograms(); drawRV(); drawPeriodogram(); drawFold(); fillIndicators(); drawIndicator(); }
   if (!window.Plotly) await new Promise((ok) => window.addEventListener('load', ok, { once: true }));
   OPTS.indset = 0;
   drawAll();
+  showRecovery(name, view.firstElementChild);
   await showJoint(name, data, view.firstElementChild, (label) => {
     const i = sets.findIndex((d) => d.label === label);
     return i < 0 ? null : colourOf(i);
   });
+}
+
+// ── completeness: injection and recovery ──────────────────────────────────
+// the share found, one hue from the page's ground (none) to light (all); the
+//   four ranges of period are ordered: steps of the same hue
+const SHARE_SCALE = [[0, '#0c1626'], [0.25, '#1d4a87'], [0.5, '#3987e5'], [0.75, '#7fb5f2'], [1, '#dcecfd']];
+const RANGES = [[1, 10, '#2f6fc4', 'solid'], [10, 100, '#5b9bea', 'dash'], [100, 1000, '#93c1f5', 'dashdot'], [1000, 10000, '#cfe4fc', 'dot']];
+const KINDS = { joint: 'velocities with Gaia', velocities: 'velocities alone', gaia: 'Gaia alone' };
+const KIND_LIMIT = { joint: 'joint', velocities: 'velocities', gaia: 'astrometry' };
+const centresOf = (edges) => edges.slice(1).map((b, i) => Math.sqrt(b * edges[i]));
+let SHARES = null;
+async function shares() {
+  if (!SHARES) SHARES = await decryptJSON('data/completeness.bin');
+  return SHARES;
+}
+// the mean map (0 to 1) of some stars, for one kind of data
+function meanMap(stars, kind, C) {
+  const np = C.p_edges.length - 1, nm = C.m_edges.length - 1;
+  const out = Array.from({ length: np }, () => new Array(nm).fill(0));
+  for (const s of stars) for (let i = 0; i < np; i++) for (let j = 0; j < nm; j++) out[i][j] += s.found[kind][i][j] / 100 / stars.length;
+  return out;
+}
+// the share found against the mass, over a range of periods (uniform in log P)
+function rangeCurve(map, C, lo, hi) {
+  let width = 0;
+  const out = new Array(C.m_edges.length - 1).fill(0);
+  map.forEach((row, i) => {
+    const a = Math.max(C.p_edges[i], lo), b = Math.min(C.p_edges[i + 1], hi);
+    if (b <= a * 1.0001) return;
+    const w = Math.log(b / a);
+    width += w; row.forEach((v, j) => { out[j] += w * v; });
+  });
+  return out.map((v) => v / width);
+}
+// the mass from which a share is found (read between the cells, made to grow)
+function massAt(curve, masses, level) {
+  const up = []; let top = 0;
+  for (const v of curve) { top = Math.max(top, v); up.push(top); }
+  const down = curve.slice(); for (let i = down.length - 2; i >= 0; i--) down[i] = Math.min(down[i], down[i + 1]);
+  const mid = up.map((v, i) => 0.5 * (v + down[i]));
+  const j = mid.findIndex((v) => v >= level);
+  if (j < 0) return null;
+  if (j === 0) return masses[0];
+  return masses[j - 1] * (masses[j] / masses[j - 1]) ** ((level - mid[j - 1]) / (mid[j] - mid[j - 1]));
+}
+function shareAt(curve, masses, m) {
+  const j = masses.findIndex((x) => x >= m);
+  if (j <= 0) return j < 0 ? curve[curve.length - 1] : curve[0];
+  return curve[j - 1] + (curve[j] - curve[j - 1]) * Math.log(m / masses[j - 1]) / Math.log(masses[j] / masses[j - 1]);
+}
+function drawShareMap(node, map, C, planets, more = []) {
+  const p = centresOf(C.p_edges), m = centresOf(C.m_edges);
+  const z = m.map((_, j) => map.map((row) => row[j]));
+  const traces = [{ type: 'heatmap', x: p.map(Math.log10), y: m.map(Math.log10), z, zmin: 0, zmax: 1, colorscale: SHARE_SCALE, colorbar: { thickness: 10, len: 1, tickformat: '.0%', tickfont: { size: 10 }, outlinewidth: 0 },
+    text: m.map((mm) => p.map((pp) => `${sig(pp)} d, ${sig(mm)} M⊕`)), hovertemplate: '%{text}<br>%{z:.0%} found<extra></extra>' }];
+  for (const [level, dash] of [[0.1, 'dot'], [0.5, 'solid'], [0.9, 'dash']]) {
+    const at = p.map((_, i) => massAt(map[i], m, level));
+    traces.push({ type: 'scatter', mode: 'lines', x: p.map(Math.log10), y: at.map((v) => (v === null ? null : Math.log10(v))), name: `${level * 100} % found`, line: { width: level === 0.5 ? 2 : 1, dash, color: '#ffb454' },
+      hovertemplate: `${level * 100} % found: %{customdata} M⊕<extra></extra>`, customdata: at.map((v) => sig(v)) });
+  }
+  if (planets.length) {
+    traces.push({ type: 'scatter', mode: 'markers', name: 'published planets', x: planets.map((q) => Math.log10(q.period)), y: planets.map((q) => Math.log10(q.mass)), text: planets.map((q) => `${q.name}: ${sig(q.period, 4)} d, ${sig(q.mass)} M⊕`),
+      marker: { symbol: 'diamond', size: 8, color: INK, line: { width: 1.5, color: '#0c1626' } }, hovertemplate: '%{text}<extra></extra>' });
+  }
+  const ticks = (a, b) => { const v = []; for (let i = Math.ceil(a); i <= Math.floor(b); i++) v.push(i); return { tickvals: v, ticktext: v.map((i) => sig(10 ** i)) }; };
+  const lp = C.p_edges.map(Math.log10), lm = C.m_edges.map(Math.log10);
+  Plotly.react(node, [...traces, ...more], layout({ xaxis: Object.assign({ range: [lp[0], lp[lp.length - 1]], title: { text: 'period (d)', font: { size: 10 } } }, ticks(lp[0], lp[lp.length - 1])),
+    yaxis: Object.assign({ range: [lm[0], lm[lm.length - 1]], title: { text: 'companion mass (M⊕)', font: { size: 10 } } }, ticks(lm[0], lm[lm.length - 1])) }), PLOT_CONFIG);
+}
+function drawCurves(node, map, C) {
+  const m = centresOf(C.m_edges);
+  const traces = RANGES.map(([lo, hi, color, dash]) => ({ type: 'scatter', mode: 'lines+markers', x: m, y: rangeCurve(map, C, lo, hi), name: `${lo === 1 ? C.p_edges[0] : lo} to ${hi} d`,
+    line: { width: 2, color, dash }, marker: { size: 5, color }, hovertemplate: `${lo} to ${hi} d<br>%{x:.3~g} M⊕: %{y:.0%} found<extra></extra>` }));
+  Plotly.react(node, traces, layout({ hovermode: 'closest', shapes: [0.5, 0.9].map((y) => ({ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: y, y1: y, line: { width: 1, dash: 'dot', color: 'rgba(232,238,248,0.3)' } })),
+    xaxis: { type: 'log', title: { text: 'mass injected (M⊕)', font: { size: 10 } } }, yaxis: { range: [-0.02, 1.03], tickformat: '.0%', title: { text: 'share found', font: { size: 10 } } } }), PLOT_CONFIG);
+}
+const planetsOf = (rows) => rows.flatMap((r) => (r.planets || []).filter((p) => p.period && p.mass_mjup).map((p) => ({ name: p.name, period: p.period, mass: p.mass_mjup * INDEX.mearth_per_mjup })));
+
+let COMP = { sample: 'all', kind: 'joint' };
+async function showCompleteness() {
+  const view = $('view');
+  view.replaceChildren(el('div', { class: 'loading', text: 'completeness: decrypting...' }));
+  let C;
+  try { C = await shares(); } catch (err) { view.replaceChildren(el('div', { class: 'card' }, el('p', { text: `No completeness yet (${err.message}).` }), el('a', { href: '#/', text: '← all objects' }))); return; }
+  const bar = el('span', { class: 'row' });
+  const tiles = el('div', { class: 'tiles' });
+  const mapPlot = el('div', { class: 'plot tall' }), curvePlot = el('div', { class: 'plot tall' }), kindPlot = el('div', { class: 'plot' });
+  const statWrap = el('div', { class: 'table-wrap' }), starWrap = el('div', { class: 'table-wrap' });
+  const mapTitle = el('span', { class: 'hint' }), curveTitle = el('span', { class: 'hint' });
+  view.replaceChildren(el('div', { class: 'grid' },
+    card('s12', [el('a', { href: '#/', text: '← all objects' }), 'Completeness', bar], tiles,
+      el('p', { class: 'hint', text: `Injection and recovery: in the real data of each star, companions of random orientation (eccentricities after Kipping 2013) are added to the velocities and to Gaia DR4's transits together, then looked for blindly from 1.1 d to three times the span. Found: above a ${C.fap * 100} % false-alarm level measured on that star, and at the right period. The signals the data hold already are taken off first: this is the completeness for a further companion.` })),
+    card('s7', ['Completeness', mapTitle], mapPlot),
+    card('s5', ['Injection and recovery', curveTitle], curvePlot),
+    card('s7', ['In numbers', el('span', { class: 'hint', text: 'averages over the stars of the sample; periods uniform in log within each range' })], statWrap),
+    card('s5', ['What each brings', el('span', { class: 'hint', text: 'the mass from which half of the companions are found, averaged over the sample' })], kindPlot),
+    card('s12', ['Star by star', el('span', { class: 'hint', text: 'the mass (M⊕) from which half of the companions are found, velocities with Gaia; the signals found blindly in the real data, before any injection' })], starWrap)));
+  const m = centresOf(C.m_edges), p = centresOf(C.p_edges);
+  const button = (text, key, value) => el('button', { type: 'button', class: `button ${COMP[key] === value ? 'on' : ''}`, text, onclick: () => { COMP[key] = value; draw(); } });
+  function draw() {
+    const keep = { all: () => true, census: (s) => s.census, nights: (s) => s.nights }[COMP.sample];
+    const stars = C.stars.filter(keep);
+    bar.replaceChildren(...Object.entries(SAMPLES).map(([key, [name]]) => button(name, 'sample', key)), el('span', { class: 'hint', text: '· data:' }), ...Object.entries(KINDS).map(([key, name]) => button(name, 'kind', key)));
+    if (!stars.length) { tiles.replaceChildren(tile('stars', 0)); return; }
+    const map = meanMap(stars, COMP.kind, C);
+    const rows = stars.map((s) => INDEX.objects.find((r) => r.object === s.object) || {});
+    const planets = planetsOf(rows);
+    const signals = stars.reduce((n, s) => n + s.taken.length, 0), known = new Set(stars.flatMap((s) => s.taken.map((t) => t.planet).filter(Boolean)));
+    tiles.replaceChildren(tile('stars', stars.length, `of ${INDEX.objects.filter((r) => r.published).length} published; the others follow`), tile('nights of velocities', stars.reduce((n, s) => n + s.n_rv, 0)),
+      tile('Gaia transits', stars.reduce((n, s) => n + s.n_gaia, 0)), tile('companions injected', stars.reduce((n, s) => n + s.injections, 0).toLocaleString('en')),
+      tile('signals found blindly', signals, `${known.size} are published planets`), tile('published planets', planets.length, 'of these stars, with a mass'));
+    mapTitle.textContent = `${KINDS[COMP.kind]}, mean of ${stars.length} stars; diamonds: their published planets`;
+    curveTitle.textContent = `share found against the mass, by range of period; ${KINDS[COMP.kind]}`;
+    drawShareMap(mapPlot, map, C, planets);
+    drawCurves(curvePlot, map, C);
+    const masses = [1, 3, 10, 30, 100, 318];
+    const head = el('tr', {}, ['period (d)', '50 % found from', '90 % found from', ...masses.map((x) => `${x} M⊕`)].map((h) => el('th', { text: h })));
+    const body = RANGES.map(([lo, hi]) => { const c = rangeCurve(map, C, lo, hi); const a = massAt(c, m, 0.5), b = massAt(c, m, 0.9);
+      return el('tr', {}, el('td', { class: 'mono', text: `${lo === 1 ? C.p_edges[0] : lo} to ${hi}` }), el('td', { class: 'num', text: a ? `${sig(a)} M⊕` : 'not reached' }), el('td', { class: 'num', text: b ? `${sig(b)} M⊕` : 'not reached' }),
+        ...masses.map((x) => { const s = shareAt(c, m, x); return el('td', { class: 'num', title: `the equivalent of ${fmt(s * stars.length, 1)} stars searched completely`, text: `${fmt(100 * s, 0)} % (${fmt(s * stars.length, 1)} ★)` }); })); });
+    statWrap.replaceChildren(el('table', { class: 'data' }, el('thead', {}, head), el('tbody', {}, body)), el('p', { class: 'hint', text: '(★: the number of stars searched completely it amounts to; 318 M⊕ is Jupiter)' }));
+    const lines = Object.keys(KINDS).map((kind) => { const one = meanMap(stars, kind, C); const y = p.map((_, i) => massAt(one[i], m, 0.5));
+      return { type: 'scatter', mode: 'lines+markers', x: p, y, name: KINDS[kind], line: { width: 2, color: LIMITS[KIND_LIMIT[kind]][0] }, marker: { size: 5, color: LIMITS[KIND_LIMIT[kind]][0] }, hovertemplate: `${KINDS[kind]}<br>%{x:.3~g} d: half found from %{y:.3~g} M⊕<extra></extra>` }; });
+    Plotly.react(kindPlot, lines, layout({ hovermode: 'closest', xaxis: { type: 'log', title: { text: 'period (d)', font: { size: 10 } } }, yaxis: { type: 'log', title: { text: 'mass, half found (M⊕)', font: { size: 10 } } } }), PLOT_CONFIG);
+    const at = [3, 30, 300, 3000].map((q) => C.p_edges.findIndex((e, i) => e <= q && q < C.p_edges[i + 1]));
+    const sHead = el('tr', {}, ['object', 'host (M☉)', 'nights', 'transits', '3 d', '30 d', '300 d', '3000 d', 'signals found blindly (d)'].map((h) => el('th', { text: h })));
+    starWrap.replaceChildren(el('table', { class: 'data' }, el('thead', {}, sHead), el('tbody', {}, stars.map((s) => el('tr', {}, el('td', {}, el('a', { href: `#/o/${encodeURIComponent(s.object)}`, text: s.object })), el('td', { class: 'num', text: fmt(s.mass, 3) }),
+      el('td', { class: 'num', text: s.n_rv }), el('td', { class: 'num', text: s.n_gaia }), ...at.map((i) => el('td', { class: 'num', text: s.mass_at.joint['0.5'][i] === null ? '' : sig(s.mass_at.joint['0.5'][i]) })), el('td', {}, s.taken.map(signalBadge)))))));
+  }
+  if (!window.Plotly) await new Promise((ok) => window.addEventListener('load', ok, { once: true }));
+  draw();
+}
+function signalBadge(t) {
+  const from = { joint: 'velocities and Gaia', velocities: 'velocities', gaia: 'Gaia' }[t.kind];
+  return el('span', { class: `badge ${t.planet ? 'planet' : ''}`, title: `${from}: ln L +${fmt(t.gain, 1)}, level ${fmt(t.level, 1)}${t.planet ? `; ${t.planet}, published` : '; no published planet at this period: activity, an alias, a trend, or a candidate'}`,
+    text: `${sig(t.period, 4)}${t.planet ? ` (${t.planet.split(' ').pop()})` : ''}` });
+}
+async function showRecovery(name, grid) {
+  if (!INDEX.completeness) return;
+  let C;
+  try { C = await shares(); } catch (err) { return; }
+  const s = C.stars.find((q) => q.object === name);
+  if (!s || !grid || !grid.isConnected) return;
+  const mapPlot = el('div', { class: 'plot' }), curvePlot = el('div', { class: 'plot' });
+  grid.append(
+    card('s7', ['Completeness of this star', el('span', { class: 'hint', text: `velocities with Gaia DR4: ${s.injections.toLocaleString('en')} companions injected; dash-dot: half found with Gaia alone and with the velocities alone` }), el('a', { class: 'hint', href: '#/completeness', text: 'the whole sample' })], mapPlot,
+      el('p', { class: 'hint' }, 'signals found blindly in the real data, taken off before the injections: ', ...(s.taken.length ? s.taken.map(signalBadge) : ['none']))),
+    card('s5', ['Injection and recovery', el('span', { class: 'hint', text: `share found against the mass, by range of period; a short period above the level comes out at its one-day alias ${fmt(100 * s.alias, 0)} % of the time` })], curvePlot));
+  const map = s.found.joint.map((row) => row.map((v) => v / 100));
+  const p = centresOf(C.p_edges);
+  const extra = ['velocities', 'gaia'].map((kind) => ({ type: 'scatter', mode: 'lines', name: `${KINDS[kind]}, half`, x: p.map(Math.log10), y: s.mass_at[kind]['0.5'].map((v) => (v === null ? null : Math.log10(v))),
+    line: { width: 1.5, color: kind === 'gaia' ? '#c98500' : LIMITS.velocities[0], dash: 'dashdot' }, hoverinfo: 'skip' }));
+  drawShareMap(mapPlot, map, C, planetsOf([INDEX.objects.find((r) => r.object === name) || {}]), extra);
+  drawCurves(curvePlot, map, C);
 }
 
 // ── the velocities with Gaia DR4 ──────────────────────────────────────────
