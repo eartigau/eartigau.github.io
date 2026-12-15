@@ -123,3 +123,6 @@ ul.notes.tight li { display: block; }
 .arrows { display: flex; flex-direction: column; justify-content: space-between; }
 .arrows .button { padding: 0 5px; }
 .button:disabled { opacity: 0.35; cursor: default; }
+table.data.rates td { white-space: normal; vertical-align: top; }
+table.data.rates td:first-child { white-space: nowrap; }
+table.data.rates td .hint { margin: 0; }

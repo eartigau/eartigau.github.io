@@ -89,6 +89,7 @@ function route() {
   if (match) showObject(match[1]);
   else if (hash === '#/completeness') showCompleteness();
   else if (hash === '#/detections') showDetections();
+  else if (hash === '#/constraints') showConstraints();
   else showIndex();
 }
 
@@ -234,6 +235,8 @@ function showIndex() {
     tile('with published planets', rows.filter((r) => (r.planets || []).length).length, `${rows.reduce((n, r) => n + (r.planets || []).length, 0)} planets, asked ${INDEX.planets_asked || 'not yet'}`),
     INDEX.completeness ? el('a', { class: 'stat link', href: '#/completeness' }, el('div', { class: 'label', text: 'completeness' }),
       el('div', { class: 'value', text: `${INDEX.completeness} stars` }), el('div', { class: 'sub', text: 'injection and recovery →' })) : null,
+    INDEX.constraints ? el('a', { class: 'stat link', href: '#/constraints' }, el('div', { class: 'label', text: 'constraints' }),
+      el('div', { class: 'value', text: `${INDEX.constraints.stars} stars` }), el('div', { class: 'sub', text: 'the sample as a whole: rates, limits →' })) : null,
     tile('joint with Gaia DR4', rows.filter((r) => r.joint && r.joint.m95).length, 'limits and kima'),
     tile('SPIRou nights', rows.reduce((n, r) => n + ((r.survey.SPIROU || {}).n_nights || 0), 0)),
     tile('NIRPS nights', rows.reduce((n, r) => n + ((r.survey.NIRPS_HE || {}).n_nights || 0), 0)));
@@ -819,6 +822,118 @@ async function showCompleteness() {
     const sHead = el('tr', {}, ['object', 'host (M☉)', 'nights', 'transits', '3 d', '30 d', '300 d', '3000 d', 'signals found blindly (d)'].map((h) => el('th', { text: h })));
     starWrap.replaceChildren(el('table', { class: 'data' }, el('thead', {}, sHead), el('tbody', {}, stars.map((s) => el('tr', {}, el('td', {}, el('a', { href: `#/o/${encodeURIComponent(s.object)}`, text: s.object })), el('td', { class: 'num', text: fmt(s.mass, 3) }),
       el('td', { class: 'num', text: s.n_rv }), el('td', { class: 'num', text: s.n_gaia }), ...at.map((i) => el('td', { class: 'num', text: s.mass_at.joint['0.5'][i] === null ? '' : sig(s.mass_at.joint['0.5'][i]) })), el('td', {}, s.taken.map(signalBadge)))))));
+  }
+  if (!window.Plotly) await new Promise((ok) => window.addEventListener('load', ok, { once: true }));
+  draw();
+}
+// ── the constraints of the sample as a whole (constraints.py) ─────────────
+const pc = (x) => sig(100 * x, 2);
+const RATE_TEXT = (r, k) => (!r ? 'no constraint' : k ? `${pc(r['0.5'])} %` : `< ${pc(r['0.95'])} %`);
+// what goes under it: the 16 to 84 % of a rate, N, the companions found
+const RATE_SUB = (r, k, n) => `${r && k ? `${pc(r['0.16'])} to ${pc(r['0.84'])} · ` : ''}N ${sig(n, 2)} · ${k || 'none'} found`;
+const LOG_AXIS = { type: 'log', dtick: 1 };
+const MARKS = [[17.1, 'Neptune'], [95.2, 'Saturn'], [317.8, 'Jupiter'], [4131, '13 MJup']];
+let CONS = { sample: 'all', kind: 'best', count: 'published', limit: 'gaia', at: 9 };
+async function showConstraints() {
+  // the colours of the limits' page (LIMITS is defined further down)
+  const LIMIT_KINDS = { gaia: ['Gaia alone', LIMITS.astrometry[0]], joint: ['velocities with Gaia', LIMITS.joint[0]] };
+  const KIND_COLOUR = { gaia: LIMITS.astrometry[0], joint: LIMITS.joint[0] };
+  const view = $('view');
+  view.replaceChildren(el('div', { class: 'loading', text: 'constraints: decrypting...' }));
+  let C = CACHE['*constraints'];
+  if (!C) { try { C = await decryptJSON('data/constraints.bin'); CACHE['*constraints'] = C; } catch (err) { view.replaceChildren(el('div', { class: 'card' }, el('p', { text: `No constraints yet (${err.message}).` }), el('a', { href: '#/', text: '← all objects' }))); return; } }
+  const bar = el('span', { class: 'row' }), tiles = el('div', { class: 'tiles' });
+  const mapPlot = el('div', { class: 'plot tall' }), limitPlot = el('div', { class: 'plot tall' }), starPlot = el('div', { class: 'plot tall' });
+  const rateWrap = el('div', { class: 'table-wrap' }), starWrap = el('div', { class: 'table-wrap' });
+  const mapTitle = el('span', { class: 'hint' }), rateBar = el('span', { class: 'row' }), limitBar = el('span', { class: 'row' }), starBar = el('span', { class: 'row' });
+  view.replaceChildren(el('div', { class: 'grid' },
+    card('s12', [el('a', { href: '#/', text: '← all objects' }), 'Constraints', bar], tiles,
+      el('p', { class: 'hint', text: `The sample as a whole. Each star's completeness (injection and recovery: companions of random orientation, eccentricities after Kipping 2013, added to its real data, then looked for blindly at a ${100 * C.fap} % false alarm measured on the star; found when at the right period, in the data and in the same data shuffled, so that a signal they hold under the level does not make light companions found; outliers weighed by a mixture of good points and outliers, nights and Gaia transits alike) is summed: in each cell of period and mass, the number of stars searched completely, N. A star with velocities brings that of velocities with Gaia, the others that of Gaia DR4 alone. The companions found in a box (published planets our data see; signals nothing known explains, with a mass; one a period and a star) give the rate, companions a star, with a uniform prior: Gamma(k + 1, N), its median and 16 to 84 %, or its 95 % bound when none is found (3.0 / N). Masses of the velocities are m sin i.` })),
+    card('s7', ['Stars searched completely', mapTitle], mapPlot),
+    card('s5', ['Rates of occurrence', rateBar], rateWrap),
+    card('s7', ['Limits of each star, over the sample', limitBar], limitPlot),
+    card('s5', ['Each star', starBar], starPlot),
+    card('s12', ['Star by star', el('span', { class: 'hint', text: 'the mass (M⊕) from which half the companions are found, best data of each star; the 95 % limit of Gaia alone (MCMC); the companions found' })], starWrap)));
+  const button = (text, key, value, title) => el('button', { type: 'button', title, class: `button ${CONS[key] === value ? 'on' : ''}`, text, onclick: () => { CONS[key] = value; draw(); } });
+  const lp = C.p_edges.map(Math.log10), lm = C.m_edges.map(Math.log10);
+  const ticks = (a, b) => { const v = []; for (let i = Math.ceil(a); i <= Math.floor(b); i++) v.push(i); return { tickvals: v, ticktext: v.map((i) => sig(10 ** i)) }; };
+  const pAxis = Object.assign({ range: [lp[0], lp[lp.length - 1]], title: { text: 'period (d)', font: { size: 10 } } }, ticks(lp[0], lp[lp.length - 1]));
+  const mAxis = Object.assign({ range: [lm[0], lm[lm.length - 1]], title: { text: 'companion mass (M⊕)', font: { size: 10 } } }, ticks(lm[0], lm[lm.length - 1]));
+  function draw() {
+    const S = C.samples[CONS.sample];
+    if (!S.kinds[CONS.kind]) CONS.kind = Object.keys(S.kinds)[0];
+    const K = S.kinds[CONS.kind];
+    bar.replaceChildren(...Object.entries(C.samples).map(([key, one]) => button(one.said, 'sample', key, `${one.stars} stars`)), el('span', { class: 'hint', text: '· data:' }),
+      ...Object.entries(C.kinds).filter(([key]) => S.kinds[key]).map(([key, name]) => button(name, 'kind', key, `${S.kinds[key].stars} stars`)));
+    if (!K) { tiles.replaceChildren(tile('stars', 0)); return; }
+    const inBox = K.boxes.flatMap((b) => b.found);
+    const giants = K.boxes.find((b) => b.pmin === 100 && b.mmin === 100), far = K.boxes.find((b) => b.pmin === 1000 && b.mmin === 1000);
+    const counted = (b) => (CONS.count === 'published' ? b.published : b.published + b.unexplained);
+    const rateOf = (b) => (CONS.count === 'published' ? b.rate : b.rate_all);
+    tiles.replaceChildren(tile('targets', C.targets, 'in the sample: < 0.15 M☉, 20 pc'), tile('with a completeness', S.stars, `${(S.kinds.gaia || {}).stars || 0} from Gaia, ${(S.kinds.joint || {}).stars || 0} with velocities`),
+      tile('companions in the grid', inBox.length, `${inBox.filter((q) => q.reading === 'published').length} published, ${inBox.filter((q) => q.reading !== 'published').length} unexplained`),
+      giants ? tile('0.3 to 3 MJup, 100 to 1000 d', RATE_TEXT(rateOf(giants), counted(giants)), RATE_SUB(rateOf(giants), counted(giants), giants.n)) : null,
+      far ? tile('3 to 31 MJup, 1000 to 10000 d', RATE_TEXT(rateOf(far), counted(far)), RATE_SUB(rateOf(far), counted(far), far.n)) : null);
+    // the map: N in each cell, the companions found
+    mapTitle.textContent = `${C.kinds[CONS.kind]}, ${K.stars} stars; lines: N = 1 (dotted), 10, 100 (dashed); diamonds: published planets our data see, circles: unexplained`;
+    const z = C.m.map((_, j) => K.neff.map((row) => row[j]));
+    const top = Math.max(1, ...K.neff.flat());
+    const traces = [{ type: 'heatmap', x: C.p.map(Math.log10), y: C.m.map(Math.log10), z, zmin: 0, zmax: top, colorscale: SHARE_SCALE, colorbar: { thickness: 10, len: 1, tickfont: { size: 10 }, outlinewidth: 0, title: { text: 'N', font: { size: 10 } } },
+      text: C.m.map((mm) => C.p.map((pp) => `${sig(pp)} d, ${sig(mm)} M⊕`)), hovertemplate: '%{text}<br>N = %{z:.3~g} stars<extra></extra>' },
+    ...[[1, 'dot', 1], [10, 'solid', 1.5], [100, 'dash', 1]].map(([n, dash, width]) => ({ type: 'contour', x: C.p.map(Math.log10), y: C.m.map(Math.log10), z, showscale: false,
+      contours: { coloring: 'none', start: n, end: n, size: 1, showlabels: false }, line: { width, color: '#ffb454', dash }, hoverinfo: 'skip' }))];
+    for (const [reading, symbol, colour] of [['published', 'diamond', INK], ['unexplained', 'circle', '#ffb454']]) {
+      const q = C.companions.filter((c) => c.reading === reading && inBox.some((f) => f.object === c.object && f.period === c.period));
+      traces.push({ type: 'scatter', mode: 'markers', name: reading, x: q.map((c) => Math.log10(c.period)), y: q.map((c) => Math.log10(c.mass)), customdata: q.map((c) => c.object),
+        text: q.map((c) => `${c.object}${c.planet ? ` (${c.planet})` : ''}: ${sig(c.period, 4)} d, ${sig(c.mass)} M⊕${c.msini ? ' (m sin i)' : ''}`),
+        marker: { symbol, size: 8, color: colour, line: { width: 1.5, color: '#0c1626' } }, hovertemplate: '%{text}<extra></extra>' });
+    }
+    Plotly.react(mapPlot, traces, layout({ xaxis: pAxis, yaxis: mAxis, showlegend: false }), PLOT_CONFIG);
+    mapPlot.removeAllListeners && mapPlot.removeAllListeners('plotly_click');
+    mapPlot.on('plotly_click', (ev) => { const p = ev.points[0]; if (p.customdata) location.hash = `#/o/${encodeURIComponent(p.customdata)}`; });
+    // the rates, a box a cell
+    rateBar.replaceChildren(el('span', { class: 'hint', text: 'counted:' }), button('published planets', 'count', 'published', 'the planets published that our data see'), button('and unexplained signals', 'count', 'all', 'with the signals nothing known explains: candidates, or false'));
+    const head = el('tr', {}, el('th', { text: 'M⊕ \\ days' }), ...C.p_boxes.map(([a, b]) => el('th', { text: `${sig(a)} to ${sig(b)}` })));
+    const rows = C.m_boxes.slice().reverse().map(([m0, m1]) => el('tr', {}, el('td', { class: 'mono', text: `${sig(m0)} to ${sig(m1)}`, title: `${sig(m0 / C.mearth_per_mjup, 2)} to ${sig(m1 / C.mearth_per_mjup, 2)} MJup` }),
+      ...C.p_boxes.map(([p0]) => { const b = K.boxes.find((q) => q.pmin === p0 && q.mmin === m0); const k = counted(b);
+        return el('td', { class: 'num', title: b.found.map((f) => `${f.object}: ${sig(f.period, 4)} d, ${sig(f.mass)} M⊕, ${f.reading}`).join('\n') || 'none found' },
+          el('div', { text: RATE_TEXT(rateOf(b), k) }), el('div', { class: 'hint', text: RATE_SUB(rateOf(b), k, b.n) })); })));
+    rateWrap.replaceChildren(el('table', { class: 'data rates' }, el('thead', {}, head), el('tbody', {}, rows)),
+      el('p', { class: 'hint', text: `Companions a star, in each box (uniform in log P and log M within it). N: stars searched completely; with none found, the 95 % bound; with some, the median, and 16 to 84 % under it; no constraint under ${C.n_min} stars. ${C.kinds[CONS.kind]}. Hover a box for its companions.` }));
+    // the limits' spread
+    limitBar.replaceChildren(el('span', { class: 'hint', text: '95 % limit of each star (MCMC): median, 25 to 75 % and 10 to 90 % of the stars;' }), ...Object.entries(LIMIT_KINDS).map(([key, [name]]) => button(name, 'limit', key)));
+    const L = S.limits[CONS.limit], colour = LIMIT_KINDS[CONS.limit][1];
+    const band = (lo, hi, alpha, name) => [{ type: 'scatter', mode: 'lines', x: C.p, y: L[lo], line: { width: 0 }, hoverinfo: 'skip', showlegend: false, connectgaps: false },
+      { type: 'scatter', mode: 'lines', x: C.p, y: L[hi], fill: 'tonexty', fillcolor: colour + alpha, line: { width: 0 }, name, hoverinfo: 'skip', connectgaps: false }];
+    const lt = [...band('0.1', '0.9', '33', '10 to 90 %'), ...band('0.25', '0.75', '66', '25 to 75 %'),
+      { type: 'scatter', mode: 'lines+markers', x: C.p, y: L['0.5'], name: 'median', line: { width: 2, color: colour }, marker: { size: 4, color: colour }, customdata: L.count,
+        hovertemplate: '%{x:.3~g} d: median %{y:.3~g} M⊕, %{customdata} stars<extra></extra>' }];
+    Plotly.react(limitPlot, lt, layout({ hovermode: 'closest', xaxis: Object.assign({ title: { text: 'period (d)', font: { size: 10 } } }, LOG_AXIS), yaxis: Object.assign({ title: { text: 'mass, 95 % limit (M⊕)', font: { size: 10 } } }, LOG_AXIS),
+      shapes: MARKS.map(([m]) => ({ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: m, y1: m, line: { width: 1, dash: 'dot', color: 'rgba(232,238,248,0.35)' } })),
+      annotations: MARKS.map(([m, name]) => ({ xref: 'paper', x: 1, y: Math.log10(m), text: name, showarrow: false, xanchor: 'right', yanchor: 'bottom', font: { size: 9, color: '#a8b4ca' } })) }), PLOT_CONFIG);
+    // each star: the mass half found at one period against its distance
+    const at = CONS.at;
+    starBar.replaceChildren(el('span', { class: 'hint', text: 'half found from, against the distance; at' }), ...[1, 5, 9, 13].map((i) => button(`${sig(C.p[i], 2)} d`, 'at', i)));
+    const mine = C.stars.filter((r) => (CONS.sample !== 'near' || (r.plx || 0) >= 100) && (CONS.sample !== 'velocities' || r.kinds.includes('joint')));
+    const pts = [['joint', 'velocities with Gaia'], ['gaia', 'Gaia alone']].map(([key, name]) => {
+      const q = mine.filter((r) => (key === 'joint') === r.kinds.includes('joint') && r.half.best && r.half.best[at] !== null && r.plx);
+      return { type: 'scatter', mode: 'markers', name, x: q.map((r) => 1000 / r.plx), y: q.map((r) => r.half.best[at]), customdata: q.map((r) => r.object),
+        text: q.map((r) => `${r.object}: ${sig(1000 / r.plx)} pc, ${sig(r.mass)} M☉, half found from ${sig(r.half.best[at])} M⊕`), marker: { size: 6, color: KIND_COLOUR[key], line: { width: 1, color: '#0c1626' } }, hovertemplate: '%{text}<extra></extra>' };
+    });
+    Plotly.react(starPlot, pts, layout({ hovermode: 'closest', xaxis: { title: { text: 'distance (pc)', font: { size: 10 } } }, yaxis: Object.assign({ title: { text: `mass half found at ${sig(C.p[at], 2)} d (M⊕)`, font: { size: 10 } } }, LOG_AXIS),
+      shapes: MARKS.map(([m]) => ({ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: m, y1: m, line: { width: 1, dash: 'dot', color: 'rgba(232,238,248,0.35)' } })) }), PLOT_CONFIG);
+    starPlot.removeAllListeners && starPlot.removeAllListeners('plotly_click');
+    starPlot.on('plotly_click', (ev) => { const p = ev.points[0]; if (p.customdata) location.hash = `#/o/${encodeURIComponent(p.customdata)}`; });
+    // star by star
+    const cols = [1, 5, 9, 13];
+    const own = (r) => C.companions.filter((c) => c.object === r.object);
+    const value = (x) => (x === null || x === undefined ? '' : x === 'inf' ? 'none' : sig(x));
+    const sHead = el('tr', {}, ['object', 'host (M☉)', 'd (pc)', 'data', 'transits', 'nights', ...cols.map((i) => `half, ${sig(C.p[i], 2)} d`), ...cols.map((i) => `95 % Gaia, ${sig(C.p[i], 2)} d`), 'companions found'].map((h) => el('th', { text: h })));
+    starWrap.replaceChildren(el('table', { class: 'data' }, el('thead', {}, sHead), el('tbody', {}, mine.map((r) => el('tr', {},
+      el('td', {}, el('a', { href: `#/o/${encodeURIComponent(r.object)}`, text: r.object })), el('td', { class: 'num', text: fmt(r.mass, 3) }), el('td', { class: 'num', text: r.plx ? fmt(1000 / r.plx, 2) : '' }),
+      el('td', { text: r.kinds.includes('joint') ? 'velocities with Gaia' : 'Gaia alone' }), el('td', { class: 'num', text: r.transits || '' }), el('td', { class: 'num', text: r.nights || '' }),
+      ...cols.map((i) => el('td', { class: 'num', text: r.half.best ? value(r.half.best[i]) : '' })), ...cols.map((i) => el('td', { class: 'num', text: r.limits.gaia ? value(r.limits.gaia[i]) : '' })),
+      el('td', {}, own(r).map((c) => el('span', { class: `badge ${c.reading === 'published' ? 'planet' : 'odd'}`, title: `${c.reading}; ${c.sources.join(', ')}`, text: `${sig(c.period, 4)} d, ${sig(c.mass)} M⊕` }))))))));
   }
   if (!window.Plotly) await new Promise((ok) => window.addEventListener('load', ok, { once: true }));
   draw();
