@@ -146,6 +146,9 @@ const PLOT_LAYOUT = {
   //   unified box of the visibility was white, its text pale grey)
   hoverlabel: { bgcolor: '#0f1d33', bordercolor: 'rgba(200,220,255,0.45)', font: { family: 'IBM Plex Mono, monospace', size: 10, color: '#e8eef8' } },
 };
+// every plot in SVG: a page holds a score of them, past the WebGL contexts a
+//   browser gives a page (about 16), whose oldest it then loses, drawn white
+//   (the user's GP periodograms and velocities, 2026-12-15)
 const PLOT_CONFIG = { displaylogo: false, responsive: true,
   modeBarButtonsToRemove: ['lasso2d', 'select2d', 'autoScale2d'],
   toImageButtonOptions: { format: 'svg' } };
@@ -504,7 +507,7 @@ async function showObject(name) {
     for (const [d, i, s, q] of shown) {
       const flavour = d.kind === 'LBL' ? (s === (d.series[`pca2d_${OPTS.per}`]) ? ' (PCA2D)' : ' (delivered)') : '';
       traces.push({ x: q.t, y: q.y, error_y: { type: 'data', array: q.e, visible: true, thickness: 1, width: 0, color: colourOf(i) },
-        mode: 'markers', type: 'scattergl', name: d.label + flavour, marker: { size: 5, color: colourOf(i), symbol: q.bad.map((b) => (b ? 'circle-open' : 'circle')) },
+        mode: 'markers', type: 'scatter', name: d.label + flavour, marker: { size: 5, color: colourOf(i), symbol: q.bad.map((b) => (b ? 'circle-open' : 'circle')) },
         visible: OPTS.hidden.has(d.label) ? 'legendonly' : true,
         text: q.t.map((x, k) => rjdToDate(x) + (q.bad[k] ? ', an outlier' : '')), hovertemplate: `${d.label}<br>%{text}<br>rjd %{x:.4f}<br>%{y:.2f} m/s<extra></extra>` });
       if (!OPTS.hidden.has(d.label)) { const far = beyond(q.t, q.y, range, colourOf(i), d.label); if (far) more.push(far); }
@@ -623,7 +626,7 @@ async function showObject(name) {
     for (const [d, i, q] of shown) {
       const phase = q.t.map((x) => ((x / period) % 1 + 1) % 1);
       traces.push({ x: phase, y: q.y, error_y: { type: 'data', array: q.e, visible: true, thickness: 1, width: 0, color: colourOf(i) },
-        mode: 'markers', type: 'scattergl', name: d.label, marker: { size: 5, color: colourOf(i), symbol: q.bad.map((b) => (b ? 'circle-open' : 'circle')) }, showlegend: false,
+        mode: 'markers', type: 'scatter', name: d.label, marker: { size: 5, color: colourOf(i), symbol: q.bad.map((b) => (b ? 'circle-open' : 'circle')) }, showlegend: false,
         hovertemplate: `${d.label}<br>phase %{x:.3f}<br>%{y:.2f} m/s<extra></extra>` });
       const far = beyond(phase, q.y, range, colourOf(i), d.label); if (far) more.push(far);
     }
@@ -651,7 +654,7 @@ async function showObject(name) {
       const colour = m >= 0 ? colourOf(m) : INK;
       const at = N.inst.map((q, n) => (q === j ? n : -1)).filter((n) => n >= 0);
       const shape = secondEra(inst) && m >= 0 && sets[m].kind === 'LBL' ? 'diamond' : 'circle';
-      traces.push({ x: at.map((n) => phase[n]), y: at.map((n) => y[n]), error_y: { type: 'data', array: at.map((n) => N.err[n]), thickness: 1, width: 0, color: colour }, mode: 'markers', type: 'scattergl', name: inst,
+      traces.push({ x: at.map((n) => phase[n]), y: at.map((n) => y[n]), error_y: { type: 'data', array: at.map((n) => N.err[n]), thickness: 1, width: 0, color: colour }, mode: 'markers', type: 'scatter', name: inst,
         marker: { size: 5, color: colour, symbol: at.map((n) => (N.outlier[n] > 0.5 ? `${shape}-open` : shape)) }, text: at.map((n) => rjdToDate(N.rjd[n])), hovertemplate: `${inst}, %{text}<br>phase %{x:.3f}<br>%{y:.2f} m/s<extra></extra>` });
       const far = beyond(at.map((n) => phase[n]), at.map((n) => y[n]), range, colour, inst); if (far) more.push(far);
     });
@@ -690,13 +693,13 @@ async function showObject(name) {
     const rv = arrays(s);
     const colour = colourOf(OPTS.indset || 0);
     Plotly.react(indPlot, [{ x: a.t, y: a.v, error_y: { type: 'data', array: a.e, visible: !!ecol, thickness: 1, width: 0, color: colour },
-      mode: 'markers', type: 'scattergl', marker: { size: 5, color: colour }, hovertemplate: `%{x:.4f}<br>${name} %{y:.4g}<extra></extra>` }],
+      mode: 'markers', type: 'scatter', marker: { size: 5, color: colour }, hovertemplate: `%{x:.4f}<br>${name} %{y:.4g}<extra></extra>` }],
     layout({ xaxis: { title: { text: 'BJD - 2400000', font: { size: 10 } } }, yaxis: { title: { text: name, font: { size: 10 } } } }), PLOT_CONFIG);
     const byT = new Map(rv.t.map((t, i) => [t, rv.v[i]]));
     const xs = [], ys = [];
     a.t.forEach((t, i) => { if (byT.has(t)) { xs.push(a.v[i]); ys.push(byT.get(t)); } });
     const m = ys.length ? ys.reduce((p, q) => p + q, 0) / ys.length : 0;
-    Plotly.react(indRv, [{ x: xs, y: ys.map((y) => y - m), mode: 'markers', type: 'scattergl', marker: { size: 5, color: colour },
+    Plotly.react(indRv, [{ x: xs, y: ys.map((y) => y - m), mode: 'markers', type: 'scatter', marker: { size: 5, color: colour },
       hovertemplate: `${name} %{x:.4g}<br>%{y:.2f} m/s<extra></extra>` }],
     layout({ xaxis: { title: { text: name, font: { size: 10 } } }, yaxis: { title: { text: 'velocity - mean (m/s)', font: { size: 10 } } } }), PLOT_CONFIG);
   }
@@ -1066,7 +1069,7 @@ async function showGP(name, slot, T) {
     const mix = T && T.steps && T.steps[k];
     const traces = [];
     if (mix) traces.push({ x: mix.period, y: mix.power, type: 'scatter', mode: 'lines', name: 'mixture', line: { width: 1, color: 'rgba(232,238,248,0.45)' }, hovertemplate: 'mixture: P %{x:.5~g} d, ln L +%{y:.1f}<extra></extra>' });
-    traces.push({ x: P.period, y: P.dlnl, type: 'scattergl', mode: 'markers', name: 'GP', customdata: P.period.map((_, i) => [P.a1[i], P.a2[i], P.life[i], P.fraction[i]]),
+    traces.push({ x: P.period, y: P.dlnl, type: 'scatter', mode: 'markers', name: 'GP', customdata: P.period.map((_, i) => [P.a1[i], P.a2[i], P.life[i], P.fraction[i]]),
       marker: { size: 5, color: P.fraction, cmin: 0, cmax: 1.1, colorscale: FRACTION_SCALE, showscale: k === 0, colorbar: { thickness: 8, len: 0.9, tickfont: { size: 9 }, title: { text: 'first', font: { size: 9 } } } },
       hovertemplate: 'P %{x:.5~g} d<br>Δ ln L %{y:.1f}<br>A₁ %{customdata[0]:.2f}, A₂ %{customdata[1]:.2f} m/s<br>lifetime %{customdata[2]:.3~g} d<br>first: %{customdata[3]:.0%}<extra></extra>' });
     const shapes = [G.levels['1%'], G.levels['0.1%']].map((y) => ({ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: y, y1: y, line: { dash: 'dash', width: 1, color: '#ffb454' } }));
@@ -1076,7 +1079,7 @@ async function showGP(name, slot, T) {
   });
   const P0 = steps[0].plot;
   const life = figure('the data: the lifetime of the process at each period; dashed the span, dotted ten spans (coherent above)');
-  Plotly.react(life, [{ x: P0.period, y: P0.life, type: 'scattergl', mode: 'markers', marker: { size: 4, color: P0.fraction, cmin: 0, cmax: 1.1, colorscale: FRACTION_SCALE }, hovertemplate: 'P %{x:.5~g} d<br>lifetime %{y:.3~g} d<extra></extra>' }],
+  Plotly.react(life, [{ x: P0.period, y: P0.life, type: 'scatter', mode: 'markers', marker: { size: 4, color: P0.fraction, cmin: 0, cmax: 1.1, colorscale: FRACTION_SCALE }, hovertemplate: 'P %{x:.5~g} d<br>lifetime %{y:.3~g} d<extra></extra>' }],
     layout({ showlegend: false, hovermode: 'closest', margin: { l: 40, r: 8, t: 4, b: 30 }, xaxis, yaxis: { type: 'log', dtick: 1, title: { text: 'lifetime (d)', font: { size: 10 } } },
       shapes: [[G.span, 'dash'], [10 * G.span, 'dot']].map(([y, dash]) => ({ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: y, y1: y, line: { dash, width: 1, color: 'rgba(232,238,248,0.6)' } })) }), PLOT_CONFIG);
 }
@@ -1209,7 +1212,7 @@ async function showPhotometry(name, row, slot, T) {
     const plot = el('div', { class: 'plot short' });
     foldWrap.append(el('div', {}, el('div', { class: 'hint', text: `${what} at ${sig(period, 5)} d` }), plot));
     const centres = F.bins.map((_, i) => (i + 0.5) / F.bins.length);
-    Plotly.react(plot, [{ x: F.phase, y: F.y, type: 'scattergl', mode: 'markers', marker: { size: 3, color: colour, opacity: 0.45 }, hoverinfo: 'skip', showlegend: false },
+    Plotly.react(plot, [{ x: F.phase, y: F.y, type: 'scatter', mode: 'markers', marker: { size: 3, color: colour, opacity: 0.45 }, hoverinfo: 'skip', showlegend: false },
       { x: centres, y: F.bins, type: 'scatter', mode: 'markers', marker: { symbol: 'square', size: 6, color: INK }, showlegend: false, hovertemplate: 'phase %{x:.2f}<br>%{y:.2f} ppt<extra></extra>' }],
     layout({ margin: { l: 40, r: 6, t: 4, b: 30 }, xaxis: { range: [0, 1], title: { text: 'phase', font: { size: 10 } } },
       yaxis: { title: { text: 'flux (ppt)', font: { size: 10 } }, range: (() => { const v = F.bins.filter((x) => x !== null); if (!v.length) return undefined; const lo = Math.min(...v), hi = Math.max(...v), pad = Math.max(3 * (hi - lo), 1); return [lo - pad, hi + pad]; })() } }), PLOT_CONFIG);
@@ -1476,7 +1479,7 @@ async function showJoint(name, star, grid, colourOf) {
       const at = F.obs.map((o, i) => (o - first === k ? i : -1)).filter((i) => i >= 0);
       const colour = colourOf(inst) || COLOURS[k % COLOURS.length];
       return { x: at.map((i) => F.phase[i]), y: at.map((i) => F.y[i]), error_y: { type: 'data', array: at.map((i) => F.err[i]), thickness: 1, width: 0, color: colour },
-        mode: 'markers', type: 'scattergl', name: inst, marker: { size: 5, color: colour }, hovertemplate: `${inst}<br>phase %{x:.3f}<br>%{y:.2f} m/s<extra></extra>` };
+        mode: 'markers', type: 'scatter', name: inst, marker: { size: 5, color: colour }, hovertemplate: `${inst}<br>phase %{x:.3f}<br>%{y:.2f} m/s<extra></extra>` };
     });
     traces.push({ x: F.curve.map((_, i) => i / (F.curve.length - 1)), y: F.curve, mode: 'lines', type: 'scatter', name: 'kima', line: { width: 2, color: INK }, hoverinfo: 'skip' });
     Plotly.react(kimaPlot, traces, layout({ xaxis: { range: [0, 1], title: { text: `phase at P = ${sig(F.period, 5)} d`, font: { size: 10 } } },
