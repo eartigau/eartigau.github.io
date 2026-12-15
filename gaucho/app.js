@@ -746,9 +746,13 @@ function signalsCard(T, S, fold) {
   const title = ['Signals of the velocities', el('span', { class: 'hint', text: `${T.n} nights of ${T.names.join(', ')} together, ${sig(T.span, 4)} d; one after the other, each under a false-alarm probability of 1 %; a signal is not a planet` })];
   const said = el('p', { class: 'hint', text: `${T.signals.length ? 'What they leave: ' : 'None. '}highest peak ${sig(last.best, 5)} d, false alarm ${sig(last.fap, 2)}. Jitters: ${T.names.map((n, i) => `${n} ${sig(T.jitter[i])}`).join(', ')} m/s; share of outliers ${fmt(100 * T.share, 1)} %.${S.rotation.length ? ` Rotation published: ${[...new Set(S.rotation.map((r) => sig(r.period)))].join(', ')} d.` : ''}` });
   if (!T.signals.length) return card('s12', title, said);
-  const head = el('tr', {}, ['period (d)', 'K (m/s)', 'm sin i (M⊕)', 'gain of ln L', 'false alarm', 'can be', 'what stands for and against it', 'each instrument alone (m/s)', ''].map((h) => el('th', { text: h })));
+  const head = el('tr', {}, ['period (d)', 'T conj. (BJD)', 'K (m/s)', 'm sin i (M⊕)', 'e', 'gain of ln L', 'false alarm', 'can be', 'what stands for and against it', 'each instrument alone (m/s)', ''].map((h) => el('th', { text: h })));
   const body = T.signals.map((q) => el('tr', {}, el('td', { class: 'num', text: q.trend ? 'a trend' : `${sig(q.period, 7)} ± ${sig(q.error, 2)}` }),
-    el('td', { class: 'num', text: q.trend ? `${sig(q.seen)} over the data` : `${sig(q.k)} ± ${sig(q.k_error, 2)}` }), el('td', { class: 'num', text: sig(q.msini) }), el('td', { class: 'num', text: fmt(q.gain, 1) }), el('td', { class: 'num', text: sig(q.fap, 2) }),
+    el('td', { class: 'num', title: 'inferior conjunction: the companion between us and the star, its velocity falling through zero; the one nearest the middle of the data', text: q.t_conj ? `${fmt(q.t_conj, 4)} ± ${sig(q.t_conj_error, 2)}` : '' }),
+    el('td', { class: 'num', text: q.trend ? `${sig(q.seen)} over the data` : `${sig(q.k)} ± ${sig(q.k_error, 2)}` }),
+    el('td', { class: 'num', title: 'from K, the star\'s mass taken as exact', text: q.msini_error ? `${sig(q.msini)} ± ${sig(q.msini_error, 2)}` : sig(q.msini) }),
+    el('td', { class: 'num', title: q.e_fitted ? 'fitted' : 'circular orbit, not fitted (yet)', text: q.trend ? '' : (q.e_fitted ? sig(q.e, 2) : '0 (fixed)') }),
+    el('td', { class: 'num', text: fmt(q.gain, 1) }), el('td', { class: 'num', text: sig(q.fap, 2) }),
     el('td', {}, readPill(q.reading)), el('td', { class: 'wrap' }, q.notes.length ? el('ul', { class: 'notes tight' }, q.notes.map((n) => el('li', { text: n.text }))) : el('span', { class: 'hint', text: 'nothing known at this period' })),
     el('td', { class: 'mono' }, q.instruments.map((i) => el('div', { text: `${i.name} ${sig(i.k)} ± ${sig(i.k_error, 2)}` }))),
     el('td', {}, q.trend ? '' : el('button', { type: 'button', class: 'button', text: 'fold', onclick: () => fold(q.period) }))));
@@ -1316,10 +1320,10 @@ async function showDetections() {
     el('td', {}, el('a', { href: `#/o/${encodeURIComponent(p.object)}`, text: p.name })), el('td', { class: 'num', text: sig(p.period, 5) }), el('td', { class: 'num', text: sig(p.k) }), el('td', { class: 'num', text: p.mass_mjup ? sig(p.mass_mjup * earth) : '' }),
     el('td', {}, p.seen.length ? el('span', { class: 'pill good', text: p.seen.map((s) => `${sig(s.period, 4)} d${s.k ? `, ${sig(s.k)} m/s` : ''}`)[0] }) : p.alias.length ? el('span', { class: 'pill warn', text: `at its alias, ${sig(p.alias[0], 4)} d` }) : el('span', { class: 'hint', text: p.searched ? (p.transits && !p.k ? 'no (known by its transits)' : 'no') : 'not searched', title: 'no velocities, too few nights, or still being measured' })))))));
   const SOURCES = [...new Set(all.map((d) => d.source))];
-  const columns = [['object', 'object'], ['mass', 'host (M☉)'], ['source', 'from'], ['period', 'period (d)'], ['k', 'K (m/s)'], ['m', 'mass (M⊕)'], ['g', 'a₀ (mas), |g| (mas/yr²)'], ['fap', 'false alarm'], ['reading', 'can be'], ['notes', 'what is known'], ['data', 'data']];
+  const columns = [['object', 'object'], ['mass', 'host (M☉)'], ['source', 'from'], ['period', 'period (d)'], ['tc', 'T conj. (BJD)'], ['k', 'K (m/s)'], ['m', 'mass (M⊕)'], ['e', 'e'], ['g', 'a₀ (mas), |g| (mas/yr²)'], ['fap', 'false alarm'], ['reading', 'can be'], ['notes', 'what is known'], ['data', 'data']];
   const massOf = (d) => (d.mass_mjup ? d.mass_mjup * earth : d.msini);
   const strength = (d) => (d.fap !== null && d.fap !== undefined ? d.fap : d.sigma ? 10 ** (-0.217 * d.sigma * d.sigma) : 1e-4);
-  const value = { m: (d) => massOf(d) || Infinity, g: (d) => -(d.a0 || d.acceleration || 0), fap: strength, notes: (d) => d.notes.length, period: (d) => (d.trend || !d.period ? Infinity : d.period), k: (d) => -(d.k || 0), mass: (d) => d.mass || 0 };
+  const value = { m: (d) => massOf(d) || Infinity, g: (d) => -(d.a0 || d.acceleration || 0), fap: strength, notes: (d) => d.notes.length, period: (d) => (d.trend || !d.period ? Infinity : d.period), tc: (d) => d.t_conj || Infinity, e: (d) => (d.e === null || d.e === undefined ? Infinity : d.e), k: (d) => -(d.k || 0), mass: (d) => d.mass || 0 };
   function draw() {
     const button = (text, key, v) => el('button', { type: 'button', class: `button ${DET[key] === v ? 'on' : ''}`, text, onclick: () => { DET[key] = v; draw(); } });
     bar.replaceChildren(button('all', 'reading', 'all'), ...D.readings.filter(number).map((k) => button(`${READ[k][0]} ${number(k)}`, 'reading', k)), el('span', { class: 'hint', text: '· from:' }), button('all', 'source', 'all'), ...SOURCES.map((q) => button(q, 'source', q)));
@@ -1329,8 +1333,11 @@ async function showDetections() {
     const head = el('tr', {}, columns.map(([key, name]) => el('th', { class: DET.key === key ? (DET.up ? 'sorted up' : 'sorted') : null, text: name, onclick: () => { DET.up = DET.key === key ? !DET.up : true; DET.key = key; draw(); } })));
     wrap.replaceChildren(el('table', { class: 'data' }, el('thead', {}, head), el('tbody', {}, list.map((d) => el('tr', {},
       el('td', {}, el('a', { href: `#/o/${encodeURIComponent(d.object)}`, text: d.object })), el('td', { class: 'num', text: d.mass ? fmt(d.mass, 3) : 'BD' }), el('td', { text: `${d.source}${d.what ? `, ${d.what}` : ''}` }),
-      el('td', { class: 'num', text: d.trend || !d.period ? (d.what === 'acceleration' ? '' : 'trend') : `${sig(d.period, 6)}${d.error ? ` ± ${sig(d.error, 2)}` : ''}` }), el('td', { class: 'num', text: d.k ? `${sig(d.k)}${d.k_error && !d.trend ? ` ± ${sig(d.k_error, 2)}` : ''}` : '' }),
-      el('td', { class: 'num', text: massOf(d) ? `${sig(massOf(d))}${d.mass_mjup ? '' : ' (m sin i)'}` : '' }), el('td', { class: 'num', text: d.a0 ? sig(d.a0) : d.acceleration ? `${sig(d.acceleration)} ± ${sig(d.acceleration_error, 2)}` : '' }),
+      el('td', { class: 'num', text: d.trend || !d.period ? (d.what === 'acceleration' ? '' : 'trend') : `${sig(d.period, 6)}${d.error ? ` ± ${sig(d.error, 2)}` : ''}` }),
+      el('td', { class: 'num', title: 'inferior conjunction, the one nearest the middle of the data', text: d.t_conj ? `${fmt(d.t_conj, 4)} ± ${sig(d.t_conj_error, 2)}` : '' }),
+      el('td', { class: 'num', text: d.k ? `${sig(d.k)}${d.k_error && !d.trend ? ` ± ${sig(d.k_error, 2)}` : ''}` : '' }),
+      el('td', { class: 'num', text: massOf(d) ? `${sig(massOf(d))}${d.msini_error ? ` ± ${sig(d.msini_error, 2)}` : ''}${d.mass_mjup ? '' : ' (m sin i)'}` : '' }),
+      el('td', { class: 'num', title: d.e_fitted ? 'fitted' : 'circular, not fitted (yet)', text: d.e === null || d.e === undefined ? '' : (d.e_fitted ? sig(d.e, 2) : '0 (fixed)') }), el('td', { class: 'num', text: d.a0 ? sig(d.a0) : d.acceleration ? `${sig(d.acceleration)} ± ${sig(d.acceleration_error, 2)}` : '' }),
       el('td', { class: 'num', text: d.fap !== null && d.fap !== undefined ? sig(d.fap, 2) : d.sigma ? `${fmt(d.sigma, 1)} σ` : '' }), el('td', {}, readPill(d.reading, d.planet)),
       el('td', { class: 'why wrap' }, d.notes.map((n) => n.text).join('; ') || 'nothing'), el('td', { class: 'wrap', text: `${d.data}${d.nights ? ` (${d.nights})` : ''}` }))))));
     gallery.replaceChildren(...list.filter((d) => d.fold).map((d) => el('a', { class: 'fold', href: `#/o/${encodeURIComponent(d.object)}`, title: d.notes.map((n) => n.text).join('; ') }, el('div', { class: 'row' }, el('strong', { text: d.object }), el('span', { class: 'mono', text: `${sig(d.period, 5)} d` }), readPill(d.reading)),
