@@ -221,6 +221,42 @@ const STAGES = { new: ['queued', ''], linked: ['queued', ''], fetching: ['archiv
 let SORT = { key: 'object', up: true };
 let FILTER = '';
 let SHOWN = 'velocities';
+// the other filters of the list: an instrument, a largest RUWE (Gaia DR4),
+//   the targets the team rejected (rejected.csv) shown, hidden or alone
+let INST = '';
+let RUWE_MAX = '';
+let REJ = 'all';
+// what instrument a dataset's label is of (HARPS03, HARPS15_HARPS and
+//   HARPS EGGS are HARPS; ESPRESSO HR21 and ESPRESSO19 are ESPRESSO)
+function instrumentOf(label) {
+  const u = String(label).toUpperCase();
+  if (u.startsWith('HARPS-N') || u.startsWith('HARPSN')) return 'HARPS-N';
+  for (const [start, name] of [['SPIROU', 'SPIRou'], ['NIRPS', 'NIRPS'], ['ESPRESSO', 'ESPRESSO'], ['HARPS', 'HARPS'], ['CARMENES', 'CARMENES']]) if (u.startsWith(start)) return name;
+  return String(label).split(/[ _]/)[0];
+}
+// every instrument an object has spectra or velocities of
+function instrumentsOf(r) {
+  const out = new Set(r.datasets.map((d) => instrumentOf(d.label)));
+  if ((r.survey.SPIROU || {}).n_files) out.add('SPIRou');
+  if ((r.survey.NIRPS_HE || {}).n_files) out.add('NIRPS');
+  return out;
+}
+const REJECTED = { confirmed: ['our data and the catalogues agree', 'warn'], corrected: ['the reason holds; a number of the sheet did not', 'warn'],
+  added: ['the sheet gave no reason: ours', 'warn'], partly: ['part of the reason could not be checked', ''], unverified: ['nothing of ours supports it', ''] };
+// and in a tile of its page: the reason, what checked it in full
+function rejectedTile(q) {
+  if (!q) return null;
+  const node = tile('rejected', q.category, `${q.reason} (${q.status})`);
+  node.title = `the sample's sheet: ${q.sheet_says}\nchecked: ${q.evidence}`;
+  return node;
+}
+// a target the team rejected, in a pill: the reason, what checked it
+function rejectedPill(q) {
+  if (!q) return '';
+  const [said, cls] = REJECTED[q.status] || [q.status, ''];
+  return el('span', { class: `pill ${cls}`, title: `rejected (the sample's sheet): ${q.sheet_says}\nchecked (${q.status}: ${said}): ${q.evidence}`,
+    text: `${q.category}${q.status === 'confirmed' || q.status === 'corrected' || q.status === 'added' ? '' : ' ?'}` });
+}
 const SHOW = { velocities: ['with velocities', (r) => r.has_page || r.datasets.length || r.stage === 'fetched'], gaia: ['with Gaia DR4 epochs', (r) => !!r.astro],
   signals: ['with a signal', (r) => (r.signals || []).length || (r.astro && (r.astro.orbit || r.astro.sigma >= 3))], all: ['all', () => true] };
 // the completeness's samples
@@ -255,6 +291,19 @@ function showIndex() {
     tile('NIRPS nights', rows.reduce((n, r) => n + ((r.survey.NIRPS_HE || {}).n_nights || 0), 0)));
   const filter = el('input', { type: 'text', placeholder: 'filter: name, type, instrument', value: FILTER,
     oninput: (e) => { FILTER = e.target.value; drawTable(); } });
+  const counted = {};
+  rows.forEach((r) => instrumentsOf(r).forEach((i) => { counted[i] = (counted[i] || 0) + 1; }));
+  const instSelect = el('select', { title: 'objects with spectra or velocities of this instrument', onchange: (e) => { INST = e.target.value; drawTable(); } },
+    el('option', { value: '', text: 'any instrument' }), ...Object.keys(counted).sort().map((i) => el('option', { value: i, text: `${i} (${counted[i]})` })));
+  instSelect.value = INST;
+  const ruweInput = el('input', { type: 'number', step: 'any', min: '0', placeholder: 'RUWE ≤', value: RUWE_MAX, style: 'width: 70px',
+    title: 'the largest RUWE of Gaia DR4 shown (objects without one are left out once a value is typed)', oninput: (e) => { RUWE_MAX = e.target.value; drawTable(); } });
+  const rejButtons = el('span', { class: 'row' });
+  function drawRejected() {
+    rejButtons.replaceChildren(el('span', { class: 'hint', text: 'rejected:' }), ...[['all', 'shown'], ['hide', 'hidden'], ['only', 'alone']].map(([key, name]) => el('button', { type: 'button',
+      class: `button ${REJ === key ? 'on' : ''}`, text: name, title: 'the targets the team rejected (the sample\'s sheet), each reason checked against our data and the catalogues', onclick: () => { REJ = key; drawRejected(); drawTable(); } })));
+  }
+  drawRejected();
   const wrap = el('div', { class: 'table-wrap' });
   const samples = el('span', { class: 'row' });
   const count = el('span', { class: 'hint' });
@@ -265,12 +314,12 @@ function showIndex() {
   view.append(el('div', { class: 'grid' },
     card('s12', ['GAUCHO', el('span', { class: 'hint', text: `every object below ${census.mass} M☉ within 20 pc, and Proxima (0.150 M☉), with the masses of Kirkpatrick et al. (2024): its velocities when it has some, its epochs of Gaia DR4; a row opens its page` })],
       tiles),
-    card('s12', ['Objects', samples, filter, count], wrap)));
+    card('s12', ['Objects', samples, filter, instSelect, ruweInput, rejButtons, count], wrap)));
 
   const columns = [
     ['object', 'object'], ['spt', 'type'], ['teff', 'Teff'], ['mass', 'mass (M☉)'], ['dist', 'd (pc)'],
     ['spirou', 'SPIRou n / nights'], ['nirps', 'NIRPS n / nights'], ['datasets', 'datasets'],
-    ['planets', 'published planets'], ['signals', 'signals (d)'], ['rotation', 'rotation period(s) (d)'], ['cfht', 'CFHT nights'], ['lasilla', 'La Silla nights'], ['tng', 'TNG nights'], ['astro', 'Gaia DR4 alone'], ['robust', 'best robust rms'], ['m95', 'limit at 100 d (M⊕)'], ['kima', 'kima'], ['state', 'state']];
+    ['planets', 'published planets'], ['signals', 'signals (d)'], ['rotation', 'rotation period(s) (d)'], ['cfht', 'CFHT nights'], ['lasilla', 'La Silla nights'], ['tng', 'TNG nights'], ['astro', 'Gaia DR4 alone'], ['ruwe', 'RUWE'], ['robust', 'best robust rms'], ['m95', 'limit at 100 d (M⊕)'], ['kima', 'kima'], ['state', 'state'], ['rejected', 'rejected']];
   function value(r, key) {
     if (key === 'dist') return dist(r.plx);
     if (key === 'mass') return r.census ? (r.census.mass || 0) : 99;
@@ -284,6 +333,8 @@ function showIndex() {
     if (key === 'rotation') return r.rotation && r.rotation.length ? r.rotation[0].period : Infinity;
     if (['cfht', 'lasilla', 'tng'].includes(key)) { const q = (r.visibility || {})[{ cfht: 'CFHT', lasilla: 'La Silla', tng: 'TNG' }[key]]; return q ? -q.nights : 1; }
     if (key === 'astro') return r.astro ? (r.astro.orbit ? -1e6 : -(r.astro.sigma || 0)) : Infinity;
+    if (key === 'ruwe') return r.astro && r.astro.ruwe ? r.astro.ruwe : Infinity;
+    if (key === 'rejected') return r.rejected ? r.rejected.category : '~';
     if (key === 'm95') return r.joint && r.joint.m95 ? r.joint.m95 : Infinity;
     if (key === 'kima') return (r.joint && r.joint.says) || '~';
     return r[key];
@@ -295,7 +346,12 @@ function showIndex() {
   function drawTable() {
     const words = FILTER.toLowerCase().split(/\s+/).filter(Boolean);
     let list = rows.filter(SHOW[SHOWN][1]).filter((r) => words.every((w) => [r.object, r.spt || '', r.stage || '', (r.joint || {}).says || '', (r.planets || []).length ? 'planet published' : '', ...(r.planets || []).map((p) => p.name), ...(r.signals || []).map((q) => READ[q.reading][0]), ...(r.census ? r.census.members : []),
-      ...r.datasets.map((d) => d.label)].join(' ').toLowerCase().includes(w)));
+      ...r.datasets.map((d) => d.label), r.rejected ? `rejected ${r.rejected.category}` : ''].join(' ').toLowerCase().includes(w)));
+    if (INST) list = list.filter((r) => instrumentsOf(r).has(INST));
+    const most = parseFloat(RUWE_MAX);
+    if (Number.isFinite(most)) list = list.filter((r) => r.astro && r.astro.ruwe && r.astro.ruwe <= most);
+    if (REJ === 'hide') list = list.filter((r) => !r.rejected);
+    else if (REJ === 'only') list = list.filter((r) => r.rejected);
     list = list.slice().sort((a, b) => {
       const x = value(a, SORT.key), y = value(b, SORT.key);
       const c = (typeof x === 'number' && typeof y === 'number') ? x - y : String(x || '').localeCompare(String(y || ''));
@@ -320,9 +376,11 @@ function showIndex() {
         el('td', { class: 'num', text: fmt(dist(r.plx), 1) }),
         el('td', { class: 'num', text: s.n_files ? `${s.n_files} / ${s.n_nights}` : '' }),
         el('td', { class: 'num', text: n.n_files ? `${n.n_files} / ${n.n_nights}` : '' }),
-        el('td', { class: 'wrap' }, sets), el('td', { class: 'wrap' }, (r.planets || []).map(planetBadge)), el('td', { class: 'wrap' }, (r.signals || []).map(foundBadge)), el('td', { class: 'wrap' }, rotationBadges(r.rotation)), ...['CFHT', 'La Silla', 'TNG'].map((site) => visibilityCell(r.visibility, site)), el('td', {}, gaiaBadge(r.astro)), el('td', { class: 'num', text: fmt(best(r), 2) }),
+        el('td', { class: 'wrap' }, sets), el('td', { class: 'wrap' }, (r.planets || []).map(planetBadge)), el('td', { class: 'wrap' }, (r.signals || []).map(foundBadge)), el('td', { class: 'wrap' }, rotationBadges(r.rotation)), ...['CFHT', 'La Silla', 'TNG'].map((site) => visibilityCell(r.visibility, site)), el('td', {}, gaiaBadge(r.astro)),
+        el('td', { class: 'num', title: 'renormalised unit weight error of Gaia DR4\'s five-parameter solution (above about 1.4: more than one star, or a companion pulling it)', text: r.astro && r.astro.ruwe ? fmt(r.astro.ruwe, 2) : '' }),
+        el('td', { class: 'num', text: fmt(best(r), 2) }),
         el('td', { class: 'num', title: 'joint 95 % limit on a companion\'s mass, our velocities with Gaia DR4', text: r.joint && r.joint.m95 ? sig(r.joint.m95) : '' }),
-        el('td', {}, r.joint && r.joint.says ? verdictPill(r.joint.says, r.joint.samples) : ''), el('td', {}, state));
+        el('td', {}, r.joint && r.joint.says ? verdictPill(r.joint.says, r.joint.samples) : ''), el('td', {}, state), el('td', {}, rejectedPill(r.rejected)));
     });
     wrap.replaceChildren(el('table', { class: 'data' }, el('thead', {}, head), el('tbody', {}, body)));
   }
@@ -384,6 +442,78 @@ function rjdToDate(rjd) {
   return new Date((rjd + 2400000.5 - 2440587.5) * 86400000).toISOString().slice(0, 10);
 }
 
+// ── periodograms made in the page: the window, an indicator's ───────────
+// a grid uniform in frequency from 1/pmax to 1/pmin, a fifth of 1/span apart
+//   (five samples a peak), each power kept as the highest of its bin of log
+//   period (what a plot can show): {x: periods, y: powers}
+function scanned(t, pmin, pmax, power) {
+  const span = Math.max(...t) - Math.min(...t);
+  if (!(span > 0) || !(pmax > pmin)) return null;
+  const fmin = 1 / pmax, fmax = 1 / pmin;
+  const nf = Math.max(2, Math.min(60000, Math.ceil((fmax - fmin) * 5 * span) + 1));
+  const step = (fmax - fmin) / (nf - 1);
+  const NB = 1500, lo = Math.log(pmin), hi = Math.log(pmax);
+  const best = new Float64Array(NB).fill(-1), at = new Float64Array(NB);
+  for (let k = 0; k < nf; k++) {
+    const f = fmin + k * step, p = power(2 * Math.PI * f);
+    const b = Math.min(NB - 1, Math.max(0, Math.floor((Math.log(1 / f) - lo) / (hi - lo) * NB)));
+    if (p > best[b]) { best[b] = p; at[b] = 1 / f; }
+  }
+  const x = [], y = [];
+  for (let b = 0; b < NB; b++) if (best[b] >= 0) { x.push(at[b]); y.push(best[b]); }
+  return { x, y, span, nf };
+}
+// the spectral window of some times: |sum of exp(2 pi i f t)|^2 / N^2, 1 at
+//   a frequency every time shares a phase of (its peaks: the aliases any
+//   signal gets, at f +- their frequency)
+function windowOf(t, pmin, pmax) {
+  if (t.length < 3) return null;
+  const t0 = t.reduce((a, b) => a + b, 0) / t.length, tt = Float64Array.from(t, (x) => x - t0), n = tt.length;
+  return scanned(t, pmin, pmax, (w) => { let c = 0, z = 0; for (let i = 0; i < n; i++) { const a = w * tt[i]; c += Math.cos(a); z += Math.sin(a); } return (c * c + z * z) / (n * n); });
+}
+// the generalised Lomb-Scargle periodogram, floating mean (Zechmeister &
+//   Kürster 2009), weighted by the errors when there are some
+function glsOf(t, y, e, pmin, pmax) {
+  const n = t.length;
+  if (n < 6) return null;
+  const withErrors = e.some((v) => v > 0);
+  let w = t.map((_, i) => (withErrors ? (e[i] > 0 ? 1 / (e[i] * e[i]) : 0) : 1));
+  const sw = w.reduce((a, b) => a + b, 0);
+  if (!(sw > 0)) return null;
+  w = Float64Array.from(w, (v) => v / sw);
+  const t0 = t.reduce((a, b) => a + b, 0) / n, tt = Float64Array.from(t, (x) => x - t0);
+  let Y = 0; for (let i = 0; i < n; i++) Y += w[i] * y[i];
+  const yy = Float64Array.from(y, (v) => v - Y);
+  let YY = 0; for (let i = 0; i < n; i++) YY += w[i] * yy[i] * yy[i];
+  if (!(YY > 0)) return null;
+  const out = scanned(t, pmin, pmax, (om) => {
+    let C = 0, S = 0, YC = 0, YS = 0, CC = 0, CS = 0;
+    for (let i = 0; i < n; i++) {
+      const c = Math.cos(om * tt[i]), z = Math.sin(om * tt[i]), wi = w[i];
+      C += wi * c; S += wi * z; YC += wi * yy[i] * c; YS += wi * yy[i] * z; CC += wi * c * c; CS += wi * c * z;
+    }
+    const SS = 1 - CC - S * S; CC -= C * C; CS -= C * S;
+    const D = CC * SS - CS * CS;
+    return D > 0 ? (SS * YC * YC + CC * YS * YS - 2 * CS * YC * YS) / (YY * D) : 0;
+  });
+  if (!out) return null;
+  // the power of a false alarm of alpha, M independent frequencies
+  //   (Zechmeister & Kürster 2009, eq. 24-25)
+  const M = Math.max(1, out.span * (1 / pmin - 1 / pmax));
+  out.levels = [0.01, 0.001].map((a) => 1 - (1 - (1 - a) ** (1 / M)) ** (2 / (n - 3)));
+  out.n = n;
+  return out;
+}
+// the highest peaks of a periodogram, each a local maximum, apart by 2 %
+function topPeaks(x, y, count, floor = 0) {
+  const peaks = [];
+  for (let i = 1; i < y.length - 1; i++) if (y[i] >= y[i - 1] && y[i] >= y[i + 1] && y[i] > floor) peaks.push(i);
+  peaks.sort((a, b) => y[b] - y[a]);
+  const kept = [];
+  for (const i of peaks) { if (kept.every((j) => Math.abs(Math.log(x[i] / x[j])) > 0.02)) kept.push(i); if (kept.length >= count) break; }
+  return kept;
+}
+
 async function showObject(name) {
   const view = $('view');
   view.replaceChildren(el('div', { class: 'loading', text: `${name}: decrypting...` }));
@@ -419,7 +549,8 @@ async function showObject(name) {
     tile('published planets', (row.planets || []).length || 'none', (row.planets || []).map((p) => `${p.name.split(' ').pop()} ${sig(p.period, 3)} d`).join(', ')),
     tile('datasets', sets.length, sets.map((d) => d.label).join(', ')),
     tile('nights (all)', nights, Number.isFinite(first) ? `${rjdToDate(first)} → ${rjdToDate(last)}` : null),
-    tile('TIC', target.tic), tile('position', target.ra ? `${fmt(target.ra, 4)} ${fmt(target.dec, 4)}` : null, 'degrees, J2000'));
+    tile('TIC', target.tic), tile('position', target.ra ? `${fmt(target.ra, 4)} ${fmt(target.dec, 4)}` : null, 'degrees, J2000'),
+    rejectedTile(row.rejected));
 
   const rvPlot = el('div', { class: 'plot', id: 'rv_plot' });
   const pgPlot = el('div', { class: 'plot short', id: 'pg_plot' });
@@ -446,6 +577,14 @@ async function showObject(name) {
   const gpSlot = el('div', { style: 'display: contents' });
   const stepRow = el('span', { class: 'row' });
   const foldSaid = el('p', { class: 'hint' });
+  // the window of the nights under the periodogram, the periodogram of the
+  //   indicator chosen, the fold of each instrument alone
+  const winPlot = el('div', { class: 'plot win', id: 'win_plot' });
+  const winSaid = el('p', { class: 'hint' });
+  const indPg = el('div', { class: 'plot short', id: 'ind_pg' });
+  const indPgSaid = el('p', { class: 'hint' });
+  const eachGrid = el('div', { class: 'fold-grid' });
+  const eachSaid = el('p', { class: 'hint' });
   pgSelect.append(el('option', { value: '__all', text: 'every dataset together' }));
   sets.forEach((d, i) => pgSelect.append(el('option', { value: String(i), text: d.label })));
   const periodInput = el('input', { type: 'number', step: 'any', min: '0', placeholder: 'period (d)',
@@ -469,14 +608,16 @@ async function showObject(name) {
     ...(row.analyses || []).map(analysisCard),
     card('s12', ['Radial velocities', el('span', { class: 'hint', text: 'each dataset less its median; hollow: more likely an outlier than not; triangles: beyond the plot; click a name in the legend to hide it' }), buttons], rvPlot, legend),
     T ? signalsCard(T, S, (p) => { pgSelect.value = '__all'; OPTS.period = p; periodInput.value = sig(p, 7); drawPeriodogram(); drawFold(); foldPlot.scrollIntoView({ behavior: 'smooth', block: 'center' }); }) : null,
-    card('s6', ['Periodogram', pgSelect, stepRow, el('span', { class: 'hint', text: `${S ? 'what ln L gains with a sinusoid, the nights a mixture of good ones and outliers (koloa\'s, an offset and a jitter for each instrument); dashed: 1 % and 0.1 % false alarm, from shuffled nights; every dataset together, one below the other: the data, then less each signal found in turn (green triangle: the one taken off next); click a peak to fold at it' : 'GLS of the nightly velocities (that of the mixture model is being made); dashed: 1 % and 0.1 % false alarm'}${(row.planets || []).length ? '; vertical: the published periods, dotted: their one-day aliases' : ''}` })], pgPlot),
+    card('s6', ['Periodogram', pgSelect, stepRow, el('span', { class: 'hint', text: `${S ? 'what ln L gains with a sinusoid, the nights a mixture of good ones and outliers (koloa\'s, an offset and a jitter for each instrument); dashed: 1 % and 0.1 % false alarm, from shuffled nights; every dataset together, one below the other: the data, then less each signal found in turn (green triangle: the one taken off next); click a peak to fold at it' : 'GLS of the nightly velocities (that of the mixture model is being made); dashed: 1 % and 0.1 % false alarm'}${(row.planets || []).length ? '; vertical: the published periods, dotted: their one-day aliases' : ''}` })], pgPlot, winPlot, winSaid),
     card('s6', ['Folded', periodInput, el('span', { class: 'hint', text: 'at the period typed, else the highest peak' })], foldPlot, foldSaid),
+    card('s12', ['Folded, one instrument at a time', el('span', { class: 'hint', text: 'the fold above, at its period, each instrument in its own plot so that none hides another' })], eachGrid, eachSaid),
     gpSlot,
     photSlot,
     both.length ? card('s12', ['Velocities as delivered and after PCA2D', el('span', { class: 'hint', text: 'the distribution of the velocities of each instrument about their median, both in the same bins; per night or per exposure as chosen above' })],
       el('div', { class: 'hists' }, histPlots.map(([d, plot, said]) => el('div', {}, el('div', { class: 'label', text: d.label }), plot, said)))) : null,
-    card('s6', ['Indicator against time', indSet, indCol], indPlot),
-    card('s6', ['Indicator against velocity'], indRv),
+    card('s4', ['Indicator against time', indSet, indCol], indPlot),
+    card('s4', ['Indicator against velocity'], indRv),
+    card('s4', ['Periodogram of the indicator'], indPg, indPgSaid),
     card('s12', ['Datasets', el('span', { class: 'hint', text: 'numbers of the nightly series (after PCA2D for our LBL when it ran); the tables are in the GitHub repository' })], table),
     problems.length ? card('s12', ['Not measured'], el('ul', {}, problems.map((d) => el('li', {},
       el('strong', { text: d.label + ': ' }), el('span', { class: 'why', text: d.why || d.state || 'no table' }))))) : null));
@@ -572,6 +713,7 @@ async function showObject(name) {
     pgPlot.removeAllListeners && pgPlot.removeAllListeners('plotly_click');
     pgPlot.on('plotly_click', (ev) => { const q = ev.points[0]; OPTS.step = q.customdata || 0; OPTS.period = q.x; periodInput.value = fmt(OPTS.period, 5); drawStack(); drawFold(); });
     if (!OPTS.period) drawFold();
+    drawWindow(lo, hi, 44);
   }
 
   function drawPeriodogram() {
@@ -580,7 +722,7 @@ async function showObject(name) {
     pgPlot.style.height = '';
     const pg = currentPeriodogram();
     if (pgPlot.layout && pgPlot.layout.height) Plotly.purge(pgPlot);
-    if (!pg) { Plotly.react(pgPlot, [], layout({ annotations: [{ text: 'too few nights', showarrow: false, xref: 'paper', yref: 'paper', x: 0.5, y: 0.5 }] }), PLOT_CONFIG); return; }
+    if (!pg) { Plotly.react(pgPlot, [], layout({ annotations: [{ text: 'too few nights', showarrow: false, xref: 'paper', yref: 'paper', x: 0.5, y: 0.5 }] }), PLOT_CONFIG); drawWindow(null, null); return; }
     const shapes = ((S ? pg.levels : pg.fap) || []).map((y) => ({ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: y, y1: y, line: { dash: 'dash', width: 1, color: '#ffb454' } }));
     const names = [];
     const published = (row.planets || []).filter((p) => p.period);
@@ -602,6 +744,39 @@ async function showObject(name) {
     pgPlot.removeAllListeners && pgPlot.removeAllListeners('plotly_click');
     pgPlot.on('plotly_click', (ev) => { OPTS.period = ev.points[0].x; periodInput.value = fmt(OPTS.period, 5); drawFold(); });
     if (!OPTS.period) drawFold();
+    drawWindow(pg.period[0], pg.period[pg.period.length - 1], 52);
+  }
+
+  // the nights of the periodogram shown: those of the search together, or
+  //   of the one dataset chosen
+  function nightsShown() {
+    if (pgSelect.value === '__all') {
+      if (T) return T.nights.rjd.slice();
+      const t = [];
+      sets.forEach((d) => { const s = seriesOf(d, 'night', OPTS.flavour); if (s) t.push(...arrays(s).t); });
+      return t;
+    }
+    const s = seriesOf(sets[Number(pgSelect.value)], 'night', OPTS.flavour);
+    return s ? arrays(s).t : [];
+  }
+  // their window, over the periodogram's range of periods (left: its
+  //   margin, so that both axes line up)
+  function drawWindow(pmin, pmax, left = 52) {
+    const t = nightsShown();
+    const W = pmin && pmax ? windowOf(t, pmin, pmax) : null;
+    if (!W) {
+      Plotly.react(winPlot, [], layout({ annotations: [{ text: 'too few nights', showarrow: false, xref: 'paper', yref: 'paper', x: 0.5, y: 0.5 }] }), PLOT_CONFIG);
+      winSaid.textContent = '';
+      return;
+    }
+    // its highest peaks short of the span (beyond, every window tends to 1)
+    const top = topPeaks(W.x, W.y, 6, 0.05).filter((i) => W.x[i] < W.span / 3).slice(0, 3);
+    const marks = top.map((i) => ({ text: `${sig(W.x[i], 4)} d`, x: Math.log10(W.x[i]), y: W.y[i], showarrow: false, yanchor: 'bottom', font: { size: 9 } }));
+    Plotly.react(winPlot, [{ x: W.x, y: W.y, type: 'scatter', mode: 'lines', line: { width: 1, color: '#a8b4ca' }, hovertemplate: 'P %{x:.4f} d<br>window %{y:.3f}<extra></extra>' }],
+      layout({ margin: { l: left, r: 8, t: 4, b: 30 }, annotations: marks,
+        xaxis: { type: 'log', range: [Math.log10(pmin), Math.log10(pmax)], title: { text: 'period (d)', font: { size: 10 } } },
+        yaxis: { range: [0, 1.08], title: { text: 'window', font: { size: 10 } } } }), PLOT_CONFIG);
+    winSaid.textContent = `the spectral window of these ${t.length} nights, |Σ exp(2πift)|² / N²: a signal of frequency f also shows at f ± the frequency of each of its peaks (a day, a month, a year; the highest marked)`;
   }
 
   function drawFold() {
@@ -611,7 +786,7 @@ async function showObject(name) {
     const first = T && pgSelect.value === '__all' && !OPTS.step ? T.signals.find((q) => !q.trend) || (T.signals.length ? { period: T.steps[T.steps.length - 1].best } : null) : null;
     const period = OPTS.period || (first && first.period) || (pg && pg.best);
     foldSaid.textContent = '';
-    if (!period) { Plotly.react(foldPlot, [], layout(), PLOT_CONFIG); return; }
+    if (!period) { Plotly.react(foldPlot, [], layout(), PLOT_CONFIG); drawEach([], '', '', null, ''); return; }
     if (T && pgSelect.value === '__all') { foldTogether(period); return; }
     const traces = [], more = [], all = [];
     const shown = [];
@@ -632,6 +807,45 @@ async function showObject(name) {
     }
     Plotly.react(foldPlot, [...traces, ...more], layout({ xaxis: { range: [0, 1], title: { text: `phase at P = ${fmt(period, 5)} d`, font: { size: 10 } } },
       yaxis: Object.assign({ title: { text: 'velocity - median (m/s)', font: { size: 10 } } }, range ? { range, autorange: false } : { autorange: true }) }), PLOT_CONFIG);
+    // every dataset shown, each in its own plot, whichever the fold above
+    const groups = [];
+    sets.forEach((d, i) => {
+      if (OPTS.hidden.has(d.label)) return;
+      const s = seriesOf(d, OPTS.per, OPTS.flavour);
+      if (!s) return;
+      const q = levelled(d, s);
+      if (!q.t.length) return;
+      groups.push({ name: d.label, colour: colourOf(i), x: q.t.map((x) => ((x / period) % 1 + 1) % 1), y: q.y, e: q.e, hollow: q.bad,
+        w: q.e.map((v, k) => (q.bad[k] || !(v > 0) ? 0 : 1 / (v * v))), text: q.t.map(rjdToDate) });
+    });
+    drawEach(groups, `phase at P = ${fmt(period, 5)} d`, 'velocity - median (m/s)', null, OPTS.per === 'night' ? 'nights' : 'exposures');
+  }
+
+  // the fold of each instrument alone, all on one scale of velocity, with
+  //   its means by tenth of phase (and the signal, when the period is one)
+  function drawEach(groups, xtitle, ytitle, curve, unit) {
+    const all = groups.flatMap((g) => g.y);
+    let range = OPTS.whole ? null : cutRange(all);
+    if (!range && all.length) { const lo = Math.min(...all), hi = Math.max(...all), pad = 0.05 * (hi - lo || 1); range = [lo - pad, hi + pad]; }
+    while (eachGrid.children.length > groups.length) { const node = eachGrid.lastChild; Plotly.purge(node); node.remove(); }
+    while (eachGrid.children.length < groups.length) eachGrid.append(el('div', { class: 'plot each' }));
+    groups.forEach((g, k) => {
+      const node = eachGrid.children[k];
+      const traces = [{ x: g.x, y: g.y, error_y: { type: 'data', array: g.e, visible: true, thickness: 1, width: 0, color: g.colour }, mode: 'markers', type: 'scatter',
+        marker: { size: 5, color: g.colour, symbol: g.hollow.map((b) => (b ? 'circle-open' : 'circle')) }, text: g.text, hovertemplate: `${g.name}, %{text}<br>phase %{x:.3f}<br>%{y:.2f} m/s<extra></extra>` }];
+      const far = beyond(g.x, g.y, range, g.colour, g.name);
+      if (far) traces.push(far);
+      const bins = Array.from({ length: 10 }, () => [0, 0, 0]);
+      g.y.forEach((v, n) => { const b = bins[Math.min(9, Math.floor(10 * g.x[n]))]; b[0] += g.w[n]; b[1] += g.w[n] * v; b[2]++; });
+      const full = bins.map((b, i) => [b, (i + 0.5) / 10]).filter(([b]) => b[2] > 1 && b[0] > 0);
+      traces.push({ x: full.map((q) => q[1]), y: full.map(([b]) => b[1] / b[0]), error_y: { type: 'data', array: full.map(([b]) => 1 / Math.sqrt(b[0])), thickness: 1.5, width: 0, color: INK },
+        mode: 'markers', type: 'scatter', marker: { size: 7, symbol: 'square', color: INK, line: { width: 1, color: '#0c1626' } }, hovertemplate: 'mean %{y:.2f} m/s<extra></extra>' });
+      if (curve) traces.push({ x: curve.x, y: curve.y, mode: 'lines', type: 'scatter', line: { width: 1.5, color: INK }, hoverinfo: 'skip' });
+      Plotly.react(node, traces, layout({ showlegend: false, margin: { l: 44, r: 6, t: 18, b: 30 },
+        annotations: [{ text: `<span style="color:${g.colour}">●</span> ${g.name}: ${g.x.length} ${unit}`, xref: 'paper', yref: 'paper', x: 0, y: 1, xanchor: 'left', yanchor: 'bottom', showarrow: false, font: { size: 10 } }],
+        xaxis: { range: [0, 1], title: { text: xtitle, font: { size: 10 } } }, yaxis: { range, autorange: false, title: { text: ytitle, font: { size: 10 } } } }), PLOT_CONFIG);
+    });
+    eachSaid.textContent = groups.length ? `each on the same scale of velocity; white squares: its mean by tenth of phase${curve ? '; line: the signal' : ''}; hollow: an outlier; triangles: beyond the plot` : 'nothing to fold';
   }
 
   // the nights of the search, at a period: the other signals taken off, the
@@ -646,7 +860,7 @@ async function showObject(name) {
     const y = N.rjd.map((t, i) => N.rv[i] - off.reduce((sum, q) => sum + wave(q, t), 0));
     const phase = N.rjd.map((t) => { const x = (t - T.tref) / P - (k < 0 ? 0 : T.signals[k].phase); return ((x % 1) + 1) % 1; });
     const range = OPTS.whole ? null : cutRange(y);
-    const traces = [], more = [];
+    const traces = [], more = [], groups = [];
     T.names.forEach((inst, j) => {
       const i = sets.findIndex((d) => (inst.endsWith('_DACE') ? d.label === baseLabel(inst) || d.label === inst.replace('_DACE', '') : d.kind === 'LBL' && d.label === baseLabel(inst)));
       const m = i >= 0 ? i : sets.findIndex((d) => d.label === inst);
@@ -657,6 +871,8 @@ async function showObject(name) {
       traces.push({ x: at.map((n) => phase[n]), y: at.map((n) => y[n]), error_y: { type: 'data', array: at.map((n) => N.err[n]), thickness: 1, width: 0, color: colour }, mode: 'markers', type: 'scatter', name: inst,
         marker: { size: 5, color: colour, symbol: at.map((n) => (N.outlier[n] > 0.5 ? `${shape}-open` : shape)) }, text: at.map((n) => rjdToDate(N.rjd[n])), hovertemplate: `${inst}, %{text}<br>phase %{x:.3f}<br>%{y:.2f} m/s<extra></extra>` });
       const far = beyond(at.map((n) => phase[n]), at.map((n) => y[n]), range, colour, inst); if (far) more.push(far);
+      if (at.length) groups.push({ name: inst, colour, x: at.map((n) => phase[n]), y: at.map((n) => y[n]), e: at.map((n) => N.err[n]), hollow: at.map((n) => N.outlier[n] > 0.5),
+        w: at.map((n) => (1 - N.outlier[n]) / (N.err[n] ** 2 + T.jitter[j] ** 2)), text: at.map((n) => rjdToDate(N.rjd[n])) });
     });
     const bins = Array.from({ length: 10 }, () => [0, 0, 0]);
     y.forEach((v, n) => { const j = T.jitter[N.inst[n]], w = (1 - N.outlier[n]) / (N.err[n] ** 2 + j * j); const b = bins[Math.min(9, Math.floor(10 * phase[n]))]; b[0] += w; b[1] += w * v; b[2]++; });
@@ -666,6 +882,8 @@ async function showObject(name) {
     foldSaid.textContent = `the ${T.n} nights of the search, the same spectra never twice${off.length ? `; the ${off.length === 1 ? 'other signal' : `${off.length} other signals`} taken off` : ''}; hollow: an outlier`;
     Plotly.react(foldPlot, [...traces, ...more], layout({ xaxis: { range: [0, 1], title: { text: `phase at P = ${sig(P, 7)} d`, font: { size: 10 } } },
       yaxis: Object.assign({ title: { text: 'velocity (m/s)', font: { size: 10 } } }, range ? { range, autorange: false } : { autorange: true }) }), PLOT_CONFIG);
+    const curve = k >= 0 ? (() => { const x = Array.from({ length: 101 }, (_, i) => i / 100); return { x, y: x.map((f) => T.signals[k].k * Math.cos(2 * Math.PI * f)) }; })() : null;
+    drawEach(groups, `phase at P = ${sig(P, 7)} d`, 'velocity (m/s)', curve, 'nights');
   }
 
   function fillIndicators() {
@@ -674,7 +892,7 @@ async function showObject(name) {
     const s = seriesOf(d, OPTS.per, OPTS.flavour) || {};
     const cols = Object.keys(s.columns || {}).filter((c) => !['rjd', 'vrad', 'svrad'].includes(c) && !/^s[A-Z]|^s(d2v|d3v|dW|fwhm|bis|contrast|rhk|halpha|dlw)$|^sig_|^svrad_/.test(c));
     indCol.replaceChildren(...cols.map((c) => el('option', { value: c, text: c })));
-    if (!cols.includes(OPTS.indicator)) OPTS.indicator = cols[0] || null;
+    if (!cols.includes(OPTS.indicator)) OPTS.indicator = cols.find((c) => /^DTEMP\d+$/.test(c)) || cols[0] || null;
     indCol.value = OPTS.indicator || '';
   }
 
@@ -686,7 +904,7 @@ async function showObject(name) {
   function drawIndicator() {
     const d = sets[OPTS.indset || 0];
     const name = OPTS.indicator;
-    if (!d || !name) { Plotly.react(indPlot, [], layout(), PLOT_CONFIG); Plotly.react(indRv, [], layout(), PLOT_CONFIG); return; }
+    if (!d || !name) { Plotly.react(indPlot, [], layout(), PLOT_CONFIG); Plotly.react(indRv, [], layout(), PLOT_CONFIG); drawIndicatorPg(); return; }
     const s = seriesOf(d, OPTS.per, OPTS.flavour);
     const ecol = errorColumn(s.columns, name);
     const a = arrays(s, name, ecol || '__none');
@@ -702,6 +920,37 @@ async function showObject(name) {
     Plotly.react(indRv, [{ x: xs, y: ys.map((y) => y - m), mode: 'markers', type: 'scatter', marker: { size: 5, color: colour },
       hovertemplate: `${name} %{x:.4g}<br>%{y:.2f} m/s<extra></extra>` }],
     layout({ xaxis: { title: { text: name, font: { size: 10 } } }, yaxis: { title: { text: 'velocity - mean (m/s)', font: { size: 10 } } } }), PLOT_CONFIG);
+    drawIndicatorPg();
+  }
+
+  // the GLS periodogram of the indicator, from 1.1 d to three times its
+  //   span, with the signals of the velocities and the published planets
+  function drawIndicatorPg() {
+    const d = sets[OPTS.indset || 0], name = OPTS.indicator;
+    const none = (text) => { Plotly.react(indPg, [], layout({ annotations: text ? [{ text, showarrow: false, xref: 'paper', yref: 'paper', x: 0.5, y: 0.5 }] : [] }), PLOT_CONFIG); indPgSaid.textContent = ''; };
+    if (!d || !name) { none(); return; }
+    const s = seriesOf(d, OPTS.per, OPTS.flavour);
+    const ecol = errorColumn(s.columns, name);
+    const a = arrays(s, name, ecol || '__none');
+    const span = a.t.length ? Math.max(...a.t) - Math.min(...a.t) : 0;
+    const pmin = 1.1, pmax = Math.max(10, 3 * span);
+    const g = span > 3 ? glsOf(a.t, a.v, a.e, pmin, pmax) : null;
+    if (!g) { none('too few points'); return; }
+    const shapes = g.levels.map((y) => ({ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: y, y1: y, line: { dash: 'dash', width: 1, color: '#ffb454' } }));
+    const notes = [];
+    const at = (x, colour, dash, label) => {
+      if (!(x >= pmin && x <= pmax)) return;
+      shapes.push({ type: 'line', yref: 'paper', x0: x, x1: x, y0: 0, y1: 1, line: { width: 1, dash, color: colour } });
+      notes.push({ text: label, showarrow: false, x: Math.log10(x), y: 1, yref: 'paper', xanchor: 'left', yanchor: 'top', font: { size: 9 } });
+    };
+    (T ? T.signals : []).forEach((q, k) => { if (!q.trend) at(q.period, '#6ce2ad', 'dot', `s${k + 1}`); });
+    (row.planets || []).forEach((p) => { if (p.period) at(p.period, 'rgba(232,238,248,0.6)', 'solid', p.name.split(' ').pop()); });
+    const top = topPeaks(g.x, g.y, 1)[0];
+    if (top !== undefined) notes.push({ text: `highest: ${sig(g.x[top], 5)} d`, showarrow: false, xref: 'paper', yref: 'paper', x: 1, y: 1, xanchor: 'right', yanchor: 'top', font: { size: 10 } });
+    Plotly.react(indPg, [{ x: g.x, y: g.y, type: 'scatter', mode: 'lines', line: { width: 1, color: colourOf(OPTS.indset || 0) }, hovertemplate: `${name}<br>P %{x:.4f} d<br>power %{y:.3f}<extra></extra>` }],
+      layout({ shapes, annotations: notes, margin: { l: 44, r: 8, t: 6, b: 32 }, xaxis: { type: 'log', title: { text: 'period (d)', font: { size: 10 } } },
+        yaxis: { rangemode: 'tozero', title: { text: `GLS power, ${name}`, font: { size: 10 } } } }), PLOT_CONFIG);
+    indPgSaid.textContent = `${d.label}, ${g.n} ${OPTS.per === 'night' ? 'nights' : 'exposures'}, ${ecol ? `weighted by ${ecol}` : 'equal weights'}; dashed: 1 % and 0.1 % false alarm (analytic, Zechmeister & Kürster 2009); dotted green: the signals of the velocities${(row.planets || []).length ? '; white: the published planets' : ''}`;
   }
 
   function drawHistograms() {
@@ -1225,7 +1474,7 @@ async function showAstroOnly(name, row) {
   const grid = el('div', { class: 'grid' },
     card('s12', [el('a', { href: '#/', text: '← all objects' }), el('span', { text: name }), el('a', { class: 'hint', href: `https://simbad.cds.unistra.fr/simbad/sim-id?Ident=${encodeURIComponent(c.name || name)}`, target: '_blank', text: 'SIMBAD' })],
       el('div', { class: 'tiles' }, tile('object', name, c.name && c.name !== name ? c.name : null), tile('spectral type', row.spt), tile('mass', c.mass ? `${fmt(c.mass, 3)} M☉` : 'brown dwarf', `${(c.members || []).join(' + ')} (Kirkpatrick et al. 2024)`),
-        tile('distance', dist(row.plx) ? `${fmt(dist(row.plx), 2)} pc` : null), tile('velocities', row.stage && row.stage !== 'nothing' ? 'to come' : 'none', row.stage && row.stage !== 'nothing' ? 'being measured' : 'no spectra of ours nor public velocities'))));
+        tile('distance', dist(row.plx) ? `${fmt(dist(row.plx), 2)} pc` : null), tile('velocities', row.stage && row.stage !== 'nothing' ? 'to come' : 'none', row.stage && row.stage !== 'nothing' ? 'being measured' : 'no spectra of ours nor public velocities'), rejectedTile(row.rejected))));
   const visSlot = el('div', { style: 'display: contents' }), photSlot = el('div', { style: 'display: contents' });
   grid.append(visSlot);
   put(grid, planetsCard(row, null));
