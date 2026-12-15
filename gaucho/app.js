@@ -448,7 +448,7 @@ async function showObject(name) {
     ...(row.analyses || []).map(analysisCard),
     card('s12', ['Radial velocities', el('span', { class: 'hint', text: 'each dataset less its median; hollow: more likely an outlier than not; triangles: beyond the plot; click a name in the legend to hide it' }), buttons], rvPlot, legend),
     T ? signalsCard(T, S, (p) => { pgSelect.value = '__all'; OPTS.period = p; periodInput.value = sig(p, 7); drawPeriodogram(); drawFold(); foldPlot.scrollIntoView({ behavior: 'smooth', block: 'center' }); }) : null,
-    card('s6', ['Periodogram', pgSelect, stepRow, el('span', { class: 'hint', text: `${S ? 'what ln L gains with a sinusoid, the nights a mixture of good ones and outliers (koloa\'s, an offset and a jitter for each instrument); dashed: 1 % and 0.1 % false alarm, from shuffled nights' : 'GLS of the nightly velocities (that of the mixture model is being made); dashed: 1 % and 0.1 % false alarm'}${(row.planets || []).length ? '; vertical: the published periods, dotted: their one-day aliases' : ''}` })], pgPlot),
+    card('s6', ['Periodogram', pgSelect, stepRow, el('span', { class: 'hint', text: `${S ? 'what ln L gains with a sinusoid, the nights a mixture of good ones and outliers (koloa\'s, an offset and a jitter for each instrument); dashed: 1 % and 0.1 % false alarm, from shuffled nights; every dataset together, one below the other: the data, then less each signal found in turn (green triangle: the one taken off next); click a peak to fold at it' : 'GLS of the nightly velocities (that of the mixture model is being made); dashed: 1 % and 0.1 % false alarm'}${(row.planets || []).length ? '; vertical: the published periods, dotted: their one-day aliases' : ''}` })], pgPlot),
     card('s6', ['Folded', periodInput, el('span', { class: 'hint', text: 'at the period typed, else the highest peak' })], foldPlot, foldSaid),
     both.length ? card('s12', ['Velocities as delivered and after PCA2D', el('span', { class: 'hint', text: 'the distribution of the velocities of each instrument about their median, both in the same bins; per night or per exposure as chosen above' })],
       el('div', { class: 'hists' }, histPlots.map(([d, plot, said]) => el('div', {}, el('div', { class: 'label', text: d.label }), plot, said)))) : null,
@@ -512,10 +512,51 @@ async function showObject(name) {
     return found && found.periodogram;
   }
 
+  // the periodograms of the search one below the other: the data, then
+  //   less each signal found (a Keplerian, or a trend) in turn
+  function drawStack() {
+    const steps = T.steps, n = steps.length, gap = 0.035, h = (1 - gap * (n - 1)) / n;
+    const tall = Math.max(260, 34 + 118 * n);
+    pgPlot.style.height = `${tall}px`;
+    const traces = [], shapes = [], notes = [];
+    const published = (row.planets || []).filter((p) => p.period);
+    const lo = Math.min(...steps.map((q) => q.period[0])), hi = Math.max(...steps.map((q) => q.period[q.period.length - 1]));
+    const layoutAxes = {};
+    steps.forEach((pg, k) => {
+      const ya = k ? `y${k + 1}` : 'y', key = k ? `yaxis${k + 1}` : 'yaxis';
+      const top = 1 - k * (h + gap);
+      layoutAxes[key] = { domain: [top - h, top], rangemode: 'tozero', title: { text: 'ln L', font: { size: 9 } }, tickfont: { size: 9 }, gridcolor: 'rgba(200,220,255,0.08)' };
+      const chosen = OPTS.step === k;
+      traces.push({ x: pg.period, y: pg.power, type: 'scatter', mode: 'lines', xaxis: 'x', yaxis: ya, line: { width: 1, color: chosen ? '#62c2ff' : '#4d8fc4' }, showlegend: false,
+        customdata: pg.period.map(() => k), hovertemplate: `${k ? `less ${k}` : 'the data'}<br>P %{x:.4f} d<br>ln L +%{y:.1f}<extra></extra>` });
+      (pg.levels || []).forEach((y) => shapes.push({ type: 'line', xref: 'paper', x0: 0, x1: 1, yref: ya, y0: y, y1: y, line: { dash: 'dash', width: 1, color: '#ffb454' } }));
+      const found = T.signals[k];
+      if (found && !found.trend) {
+        const j = pg.period.reduce((b, x, i) => (Math.abs(Math.log(x / found.period)) < Math.abs(Math.log(pg.period[b] / found.period)) ? i : b), 0);
+        traces.push({ x: [found.period], y: [pg.power[j]], xaxis: 'x', yaxis: ya, type: 'scatter', mode: 'markers', showlegend: false, marker: { symbol: 'triangle-down', size: 9, color: '#6ce2ad' },
+          customdata: [k], hovertemplate: `signal ${k + 1}: ${sig(found.period, 6)} d, K ${sig(found.k)} m/s<extra></extra>` });
+      }
+      const what = found ? (found.trend ? `→ ${k + 1}: a trend` : `→ ${k + 1}: ${sig(found.period, 5)} d, ${READ[found.reading] ? READ[found.reading][0] : found.reading}`) : `highest ${sig(pg.best, 5)} d, false alarm ${sig(pg.fap, 2)}: nothing more`;
+      notes.push({ text: `${k ? `less ${k}` : 'the data'}: ${what}`, showarrow: false, xref: 'paper', yref: `${ya} domain`, x: 1, y: 1, xanchor: 'right', yanchor: 'top', font: { size: 10, color: found ? '#6ce2ad' : '#a8b4ca' } });
+    });
+    for (const p of published) {
+      if (p.period < lo || p.period > hi) continue;
+      shapes.push({ type: 'line', xref: 'x', yref: 'paper', x0: p.period, x1: p.period, y0: 0, y1: 1, line: { width: 1, color: 'rgba(232,238,248,0.45)' } });
+      notes.push({ text: p.name.split(' ').pop(), showarrow: false, x: Math.log10(p.period), y: 1, yref: 'paper', xanchor: 'left', yanchor: 'top', font: { size: 10 } });
+    }
+    Plotly.react(pgPlot, traces, layout(Object.assign({ height: tall, shapes, annotations: notes, hovermode: 'closest', margin: { l: 44, r: 8, t: 6, b: 32 },
+      xaxis: { type: 'log', anchor: n > 1 ? `y${n}` : 'y', title: { text: 'period (d)', font: { size: 10 } }, gridcolor: 'rgba(200,220,255,0.08)' } }, layoutAxes)), PLOT_CONFIG);
+    pgPlot.removeAllListeners && pgPlot.removeAllListeners('plotly_click');
+    pgPlot.on('plotly_click', (ev) => { const q = ev.points[0]; OPTS.step = q.customdata || 0; OPTS.period = q.x; periodInput.value = fmt(OPTS.period, 5); drawStack(); drawFold(); });
+    if (!OPTS.period) drawFold();
+  }
+
   function drawPeriodogram() {
+    stepRow.replaceChildren();
+    if (T && pgSelect.value === '__all' && T.steps.length > 1) { drawStack(); return; }
+    pgPlot.style.height = '';
     const pg = currentPeriodogram();
-    stepRow.replaceChildren(...(T && pgSelect.value === '__all' && T.steps.length > 1 ? T.steps.map((q, k) => el('button', { type: 'button', class: `button ${OPTS.step === k ? 'on' : ''}`,
-      title: k ? `less the ${k} found before` : 'nothing taken off', text: k ? `− ${k}` : 'all', onclick: () => { OPTS.step = k; OPTS.period = null; periodInput.value = ''; drawPeriodogram(); } })) : []));
+    if (pgPlot.layout && pgPlot.layout.height) Plotly.purge(pgPlot);
     if (!pg) { Plotly.react(pgPlot, [], layout({ annotations: [{ text: 'too few nights', showarrow: false, xref: 'paper', yref: 'paper', x: 0.5, y: 0.5 }] }), PLOT_CONFIG); return; }
     const shapes = ((S ? pg.levels : pg.fap) || []).map((y) => ({ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: y, y1: y, line: { dash: 'dash', width: 1, color: '#ffb454' } }));
     const names = [];
