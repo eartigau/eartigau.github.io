@@ -142,7 +142,9 @@ const PLOT_LAYOUT = {
   xaxis: { gridcolor: 'rgba(200,220,255,0.08)', zerolinecolor: 'rgba(200,220,255,0.2)' },
   yaxis: { gridcolor: 'rgba(200,220,255,0.08)', zerolinecolor: 'rgba(200,220,255,0.2)' },
   legend: { orientation: 'h', y: 1.0, yanchor: 'bottom', font: { size: 10 } },
-  hoverlabel: { font: { family: 'IBM Plex Mono, monospace', size: 10 } },
+  // dark boxes with light text, for every plot (the user, 2026-12-15: the
+  //   unified box of the visibility was white, its text pale grey)
+  hoverlabel: { bgcolor: '#0f1d33', bordercolor: 'rgba(200,220,255,0.45)', font: { family: 'IBM Plex Mono, monospace', size: 10, color: '#e8eef8' } },
 };
 const PLOT_CONFIG = { displaylogo: false, responsive: true,
   modeBarButtonsToRemove: ['lasso2d', 'select2d', 'autoScale2d'],
@@ -1033,44 +1035,50 @@ async function showRecovery(name, grid) {
 //   the models compared, the periodogram, and the orbit when there is one
 // ── the GP periodogram of the velocities (gpgram.py) ──────────────────────
 const GP_KIND = { coherent: ['coherent: as a planet', 'good'], 'quasi-periodic': ['quasi-periodic: as activity', 'warn'], duplicate: ['duplicate (half the frequency)', ''], unclear: ['unclear', ''] };
-const FRACTION_SCALE = [[0, '#5b2a86'], [0.25, '#3a6fd8'], [0.5, '#2fb7a3'], [0.75, '#e8c547'], [1, '#e8534a']];
+// the share of the scatter in the first oscillator: every step light enough
+//   to be read on the dark background (the user, 2026-12-15: purple on dark
+//   blue could not be read)
+const FRACTION_SCALE = [[0, '#8fb8ff'], [0.25, '#4fd1c5'], [0.5, '#a3e635'], [0.75, '#ffd166'], [1, '#ff7a90']];
 async function showGP(name, slot, T) {
   let G = CACHE[`${name}.gp`];
   if (!G) { try { G = await decryptJSON(`data/${encodeURIComponent(name)}.gp.bin`); CACHE[`${name}.gp`] = G; } catch (err) { return; } }
   if (!slot.isConnected) return;
   const steps = G.steps || [{ removed: [], peaks: G.peaks, plot: G.plot }];
-  const plot = el('div', { class: 'plot' });
+  const grid = el('div', { class: 'gp-grid' });
   const label = (k) => (k ? `less ${steps[k].removed.map((q) => (q.period ? `${sig(q.period, 5)} d` : 'the trend')).join(', ')}` : 'the data');
   const head = el('tr', {}, ['', 'period (d)', 'Δ ln L', 'A₁ (m/s)', 'A₂ (m/s)', 'lifetime (d)', 'share in the first', 'reading', 'what it says'].map((h) => el('th', { text: h })));
   const body = steps.flatMap((st, k) => st.peaks.slice(0, k ? 3 : 4).map((q, i) => { const [word, cls] = GP_KIND[q.kind] || [q.kind, ''];
     return el('tr', {}, el('td', { class: 'hint', text: i ? '' : label(k) }), el('td', { class: 'num', text: sig(q.period, 6) }), el('td', { class: 'num', text: fmt(q.dlnl, 1) }),
       el('td', { class: 'num', text: fmt(q.a1, 2) }), el('td', { class: 'num', text: fmt(q.a2, 2) }), el('td', { class: 'num', text: sig(q.life, 3) }), el('td', { class: 'num', text: `${fmt(100 * q.fraction, 0)} %` }),
       el('td', {}, el('span', { class: `pill ${cls}`, text: word })), el('td', { class: 'wrap', text: q.said })); }));
-  put(slot, card('s12', ['GP periodogram', el('span', { class: 'hint', text: `Daspute et al. (2026): at each frequency a Gaussian process of two damped oscillators (at the frequency and twice it, one lifetime), what ln L gains over offsets and jitters; ${G.nights} nights of ${G.names.join(', ')} (${G.outliers_left} outliers of the mixture left out); one below the other: the data, then less each signal of the search in turn; dots: the GP, coloured by the share of the scatter in its first oscillator; line: the mixture's periodogram of the same step; dashed: their 1 % and 0.1 % levels (Δ ln L ${G.levels['1%']}, ${G.levels['0.1%']}); bottom: the lifetime of the data's process, the span dashed, ten spans dotted (coherent above)` })],
-    plot, scrollBox(el('table', { class: 'data' }, el('thead', {}, head), el('tbody', {}, body)))));
+  put(slot, card('s12', ['GP periodogram', el('span', { class: 'hint', text: `Daspute et al. (2026): at each frequency a Gaussian process of two damped oscillators (at the frequency and twice it, one lifetime), what ln L gains over offsets and jitters; ${G.nights} nights of ${G.names.join(', ')} (${G.outliers_left} outliers of the mixture left out); one below the other: the data, then less each signal of the search in turn; dots: the GP, coloured by the share of the scatter in its first oscillator; grey line: the mixture's periodogram of the same step; dashed: their 1 % and 0.1 % levels (Δ ln L ${G.levels['1%']}, ${G.levels['0.1%']}); green dotted: the signal taken off next` })],
+    grid, scrollBox(el('table', { class: 'data' }, el('thead', {}, head), el('tbody', {}, body)))));
   if (!window.Plotly) await new Promise((ok) => window.addEventListener('load', ok, { once: true }));
-  const n = steps.length + 1, gap = 0.03, h = (1 - gap * (n - 1)) / n, tall = 40 + 115 * n;
-  plot.style.height = `${tall}px`;
-  const traces = [], shapes = [], notes = [], axes = {};
-  const axis = (k, extra) => { const top = 1 - k * (h + gap); axes[k ? `yaxis${k + 1}` : 'yaxis'] = Object.assign({ domain: [top - h, top], tickfont: { size: 9 }, gridcolor: 'rgba(200,220,255,0.08)' }, extra); return k ? `y${k + 1}` : 'y'; };
+  // a figure a step, two a row (the user: one long strip was too wide for
+  //   its height), all on one range of period
+  const all = steps.flatMap((st) => st.plot.period);
+  const range = [Math.log10(Math.min(...all)), Math.log10(Math.max(...all))];
+  const xaxis = { type: 'log', range, title: { text: 'period (d)', font: { size: 10 } }, gridcolor: 'rgba(200,220,255,0.10)' };
+  const figure = (title) => { const box = el('div', { class: 'plot gp' }); grid.append(el('div', {}, el('div', { class: 'hint', text: title }), box)); return box; };
   steps.forEach((st, k) => {
-    const P = st.plot, ya = axis(k, { rangemode: 'tozero', title: { text: 'Δ ln L', font: { size: 9 } } });
+    const P = st.plot, top = st.peaks[0];
+    const box = figure(`${label(k)}: highest ${sig(top.period, 5)} d, Δ ln L ${fmt(top.dlnl, 1)} (${(GP_KIND[top.kind] || [top.kind])[0]})`);
     const mix = T && T.steps && T.steps[k];
-    if (mix) traces.push({ x: mix.period, y: mix.power, xaxis: 'x', yaxis: ya, type: 'scatter', mode: 'lines', line: { width: 1, color: 'rgba(180,140,255,0.55)' }, showlegend: false, hovertemplate: 'mixture: P %{x:.5~g} d, ln L +%{y:.1f}<extra></extra>' });
-    traces.push({ x: P.period, y: P.dlnl, xaxis: 'x', yaxis: ya, type: 'scattergl', mode: 'markers', showlegend: false, customdata: P.period.map((_, i) => [P.a1[i], P.a2[i], P.life[i], P.fraction[i]]),
-      marker: { size: 4, color: P.fraction, cmin: 0, cmax: 1.1, colorscale: FRACTION_SCALE, showscale: k === 0, colorbar: { thickness: 8, len: 0.3, y: 1, yanchor: 'top', tickfont: { size: 9 }, title: { text: 'first', font: { size: 9 } } } },
-      hovertemplate: `${label(k)}<br>P %{x:.5~g} d<br>Δ ln L %{y:.1f}<br>A₁ %{customdata[0]:.2f}, A₂ %{customdata[1]:.2f} m/s<br>lifetime %{customdata[2]:.3~g} d<br>first: %{customdata[3]:.0%}<extra></extra>` });
-    for (const y of [G.levels['1%'], G.levels['0.1%']]) shapes.push({ type: 'line', xref: 'paper', x0: 0, x1: 1, yref: ya, y0: y, y1: y, line: { dash: 'dash', width: 1, color: '#ffb454' } });
-    const top = st.peaks[0];
-    notes.push({ text: `${label(k)}: highest ${sig(top.period, 5)} d (${(GP_KIND[top.kind] || [top.kind])[0]})`, showarrow: false, xref: 'paper', yref: `${ya} domain`, x: 1, y: 1, xanchor: 'right', yanchor: 'top', font: { size: 10, color: '#a8b4ca' } });
+    const traces = [];
+    if (mix) traces.push({ x: mix.period, y: mix.power, type: 'scatter', mode: 'lines', name: 'mixture', line: { width: 1, color: 'rgba(232,238,248,0.45)' }, hovertemplate: 'mixture: P %{x:.5~g} d, ln L +%{y:.1f}<extra></extra>' });
+    traces.push({ x: P.period, y: P.dlnl, type: 'scattergl', mode: 'markers', name: 'GP', customdata: P.period.map((_, i) => [P.a1[i], P.a2[i], P.life[i], P.fraction[i]]),
+      marker: { size: 5, color: P.fraction, cmin: 0, cmax: 1.1, colorscale: FRACTION_SCALE, showscale: k === 0, colorbar: { thickness: 8, len: 0.9, tickfont: { size: 9 }, title: { text: 'first', font: { size: 9 } } } },
+      hovertemplate: 'P %{x:.5~g} d<br>Δ ln L %{y:.1f}<br>A₁ %{customdata[0]:.2f}, A₂ %{customdata[1]:.2f} m/s<br>lifetime %{customdata[2]:.3~g} d<br>first: %{customdata[3]:.0%}<extra></extra>' });
+    const shapes = [G.levels['1%'], G.levels['0.1%']].map((y) => ({ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: y, y1: y, line: { dash: 'dash', width: 1, color: '#ffb454' } }));
     const next = steps[k + 1] && steps[k + 1].removed[k];
-    if (next && next.period) shapes.push({ type: 'line', xref: 'x', yref: `${ya} domain`, x0: next.period, x1: next.period, y0: 0, y1: 1, line: { width: 1, dash: 'dot', color: '#6ce2ad' } });
+    if (next && next.period) shapes.push({ type: 'line', x0: next.period, x1: next.period, yref: 'paper', y0: 0, y1: 1, line: { width: 1, dash: 'dot', color: '#6ce2ad' } });
+    Plotly.react(box, traces, layout({ showlegend: false, hovermode: 'closest', margin: { l: 40, r: 8, t: 4, b: 30 }, shapes, xaxis, yaxis: { rangemode: 'tozero', title: { text: 'Δ ln L', font: { size: 10 } } } }), PLOT_CONFIG);
   });
-  const P0 = steps[0].plot, yl = axis(steps.length, { type: 'log', dtick: 1, title: { text: 'lifetime (d)', font: { size: 9 } } });
-  traces.push({ x: P0.period, y: P0.life, xaxis: 'x', yaxis: yl, type: 'scattergl', mode: 'markers', showlegend: false, marker: { size: 3, color: P0.fraction, cmin: 0, cmax: 1.1, colorscale: FRACTION_SCALE }, hovertemplate: 'the data: P %{x:.5~g} d<br>lifetime %{y:.3~g} d<extra></extra>' });
-  for (const [y, dash] of [[G.span, 'dash'], [10 * G.span, 'dot']]) shapes.push({ type: 'line', xref: 'paper', x0: 0, x1: 1, yref: yl, y0: y, y1: y, line: { dash, width: 1, color: 'rgba(232,238,248,0.5)' } });
-  Plotly.react(plot, traces, layout(Object.assign({ height: tall, shapes, annotations: notes, hovermode: 'closest', margin: { l: 48, r: 8, t: 6, b: 32 },
-    xaxis: { type: 'log', anchor: `y${n}`, title: { text: 'period (d)', font: { size: 10 } }, gridcolor: 'rgba(200,220,255,0.08)' } }, axes)), PLOT_CONFIG);
+  const P0 = steps[0].plot;
+  const life = figure('the data: the lifetime of the process at each period; dashed the span, dotted ten spans (coherent above)');
+  Plotly.react(life, [{ x: P0.period, y: P0.life, type: 'scattergl', mode: 'markers', marker: { size: 4, color: P0.fraction, cmin: 0, cmax: 1.1, colorscale: FRACTION_SCALE }, hovertemplate: 'P %{x:.5~g} d<br>lifetime %{y:.3~g} d<extra></extra>' }],
+    layout({ showlegend: false, hovermode: 'closest', margin: { l: 40, r: 8, t: 4, b: 30 }, xaxis, yaxis: { type: 'log', dtick: 1, title: { text: 'lifetime (d)', font: { size: 10 } } },
+      shapes: [[G.span, 'dash'], [10 * G.span, 'dot']].map(([y, dash]) => ({ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: y, y1: y, line: { dash, width: 1, color: 'rgba(232,238,248,0.6)' } })) }), PLOT_CONFIG);
 }
 
 // ── when a target can be observed in a year (visibility.py) ───────────────
@@ -1092,10 +1100,10 @@ async function showVisibility(name, slot) {
   if (!window.Plotly) await new Promise((ok) => window.addEventListener('load', ok, { once: true }));
   const traces = [];
   for (const site of V.sites) {
-    traces.push({ x: V.dates, y: V.dark[site], type: 'scatter', mode: 'lines', name: `${site}, dark hours`, showlegend: false, line: { width: 1, dash: 'dot', color: SITE_COLOUR[site] }, hovertemplate: `${site}: %{y:.1f} h of dark on %{x}<extra></extra>` });
-    traces.push({ x: V.dates, y: mine[site].hours, type: 'scatter', mode: 'lines', name: site, line: { width: 2, color: SITE_COLOUR[site] }, fill: 'tozeroy', fillcolor: SITE_COLOUR[site] + '22', hovertemplate: `${site}: %{y:.1f} h on %{x}<extra></extra>` });
+    traces.push({ x: V.dates, y: V.dark[site], type: 'scatter', mode: 'lines', name: `${site}, dark hours`, showlegend: false, line: { width: 1, dash: 'dot', color: SITE_COLOUR[site] }, hoverinfo: 'skip' });
+    traces.push({ x: V.dates, y: mine[site].hours, type: 'scatter', mode: 'lines', name: site, line: { width: 2, color: SITE_COLOUR[site] }, fill: 'tozeroy', fillcolor: SITE_COLOUR[site] + '22', customdata: V.dark[site], hovertemplate: `${site}: %{y:.1f} h of %{customdata:.1f} h of dark<extra></extra>` });
   }
-  Plotly.react(plot, traces, layout({ hovermode: 'x unified', margin: { l: 40, r: 8, t: 6, b: 28 }, xaxis: { type: 'date', tickformat: '%b' }, yaxis: { rangemode: 'tozero', title: { text: 'hours', font: { size: 10 } } } }), PLOT_CONFIG);
+  Plotly.react(plot, traces, layout({ hovermode: 'x unified', margin: { l: 40, r: 8, t: 6, b: 28 }, xaxis: { type: 'date', tickformat: '%b', hoverformat: 'the night of %d %b %Y' }, yaxis: { rangemode: 'tozero', title: { text: 'hours', font: { size: 10 } } } }), PLOT_CONFIG);
 }
 
 // ── the photometric periods (photometry.py) ───────────────────────────────

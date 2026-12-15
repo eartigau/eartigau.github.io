@@ -126,3 +126,5 @@ ul.notes.tight li { display: block; }
 table.data.rates td { white-space: normal; vertical-align: top; }
 table.data.rates td:first-child { white-space: nowrap; }
 table.data.rates td .hint { margin: 0; }
+.gp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(520px, 1fr)); gap: 6px; }
+.plot.gp { height: 250px; }
