@@ -164,8 +164,16 @@ function verdictPill(says, samples) {
   return el('span', { class: `pill ${cls}`, title: samples ? `kima, ${samples} samples a seed` : null, text: word });
 }
 // a planet published, in a word: its name's end and its period
+// text of a catalogue that has HTML's entities in it (exoplanet.eu's
+//   references: Su&aacute;rez Mascare&ntilde;o)
+function plain(text) {
+  if (!text || !String(text).includes('&')) return text;
+  const box = document.createElement('textarea');
+  box.innerHTML = text;
+  return box.value;
+}
 function planetBadge(p) {
-  return el('span', { class: 'badge planet', title: `${p.name}: P ${sig(p.period, 6)} d${p.k ? `, K ${sig(p.k)} m/s` : ''}${p.transits ? ', transits' : ''}; ${p.reference || p.source}${p.status === 'confirmed' ? '' : `; ${p.status}`}`,
+  return el('span', { class: 'badge planet', title: `${p.name}: P ${sig(p.period, 6)} d${p.k ? `, K ${sig(p.k)} m/s` : ''}${p.transits ? ', transits' : ''}; ${plain(p.reference) || p.source}${p.status === 'confirmed' ? '' : `; ${p.status}`}`,
     text: `${p.name.split(' ').pop()} ${sig(p.period, 3)} d${p.status === 'confirmed' ? '' : ' ?'}` });
 }
 // a signal of the velocities, in a word
@@ -191,7 +199,7 @@ function planetsCard(row, fold) {
     el('td', { class: 'num', text: sig(p.k) }), el('td', { class: 'num', text: sig(p.e, 2) }),
     el('td', { class: 'num', text: p.mass_mjup ? `${sig(p.mass_mjup * INDEX.mearth_per_mjup)}${/sin/i.test(p.mass_is || '') ? ' (m sin i)' : ''}` : '' }), el('td', { text: p.transits ? 'yes' : 'no' }),
     el('td', { class: 'mono', text: p.period ? dayAliases(p.period).map((a) => sig(a, 4)).join(', ') : '' }),
-    el('td', {}, p.url ? el('a', { href: p.url, target: '_blank', text: p.reference || `${p.source} (${p.year})` }) : (p.reference || p.source)),
+    el('td', {}, p.url ? el('a', { href: p.url, target: '_blank', text: plain(p.reference) || `${p.source} (${p.year})` }) : (plain(p.reference) || p.source)),
     el('td', {}, el('span', { class: `pill ${p.status === 'confirmed' ? 'good' : 'warn'}`, text: p.status })),
     el('td', {}, p.period && fold ? el('button', { type: 'button', class: 'button', text: 'fold', onclick: () => fold(p.period) }) : '')));
   return card('s12', title, el('div', { class: 'table-wrap' }, el('table', { class: 'data' }, el('thead', {}, head), el('tbody', {}, body))));
@@ -257,7 +265,7 @@ function showIndex() {
   const columns = [
     ['object', 'object'], ['spt', 'type'], ['teff', 'Teff'], ['mass', 'mass (M☉)'], ['dist', 'd (pc)'],
     ['spirou', 'SPIRou n / nights'], ['nirps', 'NIRPS n / nights'], ['datasets', 'datasets'],
-    ['planets', 'published planets'], ['signals', 'signals (d)'], ['rotation', 'rotation period(s) (d)'], ['astro', 'Gaia DR4 alone'], ['robust', 'best robust rms'], ['m95', 'limit at 100 d (M⊕)'], ['kima', 'kima'], ['state', 'state']];
+    ['planets', 'published planets'], ['signals', 'signals (d)'], ['rotation', 'rotation period(s) (d)'], ['cfht', 'CFHT nights'], ['lasilla', 'La Silla nights'], ['astro', 'Gaia DR4 alone'], ['robust', 'best robust rms'], ['m95', 'limit at 100 d (M⊕)'], ['kima', 'kima'], ['state', 'state']];
   function value(r, key) {
     if (key === 'dist') return dist(r.plx);
     if (key === 'mass') return r.census ? (r.census.mass || 0) : 99;
@@ -269,6 +277,7 @@ function showIndex() {
     if (key === 'planets') return -(r.planets || []).length;
     if (key === 'signals') return -(r.signals || []).length;
     if (key === 'rotation') return r.rotation && r.rotation.length ? r.rotation[0].period : Infinity;
+    if (key === 'cfht' || key === 'lasilla') { const q = (r.visibility || {})[key === 'cfht' ? 'CFHT' : 'La Silla']; return q ? -q.nights : 1; }
     if (key === 'astro') return r.astro ? (r.astro.orbit ? -1e6 : -(r.astro.sigma || 0)) : Infinity;
     if (key === 'm95') return r.joint && r.joint.m95 ? r.joint.m95 : Infinity;
     if (key === 'kima') return (r.joint && r.joint.says) || '~';
@@ -299,14 +308,14 @@ function showIndex() {
       const sets = r.datasets.map((d) => el('span', { class: `badge ${d.kind === 'LBL' ? 'lbl' : 'arch'}`,
         title: d.stats ? `${d.stats.n} points, ${d.stats.nights} nights, robust rms ${fmt(d.stats.robust, 2)} m/s` : (d.state || ''),
         text: d.label + (d.stats ? ` ${d.stats.nights}` : '') }));
-      const go = r.has_page || r.astro || r.rotation ? el('a', { href: `#/o/${encodeURIComponent(r.object)}`, text: r.object }) : el('span', { text: r.object });
+      const go = r.has_page || r.astro || r.rotation || r.visibility ? el('a', { href: `#/o/${encodeURIComponent(r.object)}`, text: r.object }) : el('span', { text: r.object });
       return el('tr', {}, el('td', {}, go), el('td', { text: r.spt || '' }), el('td', { class: 'num', text: fmt(r.teff, 0) }),
         el('td', { class: 'num', title: r.census ? r.census.members.join(' + ') : null,
           text: r.census ? (r.census.mass ? fmt(r.census.mass, 3) : 'BD') : '' }),
         el('td', { class: 'num', text: fmt(dist(r.plx), 1) }),
         el('td', { class: 'num', text: s.n_files ? `${s.n_files} / ${s.n_nights}` : '' }),
         el('td', { class: 'num', text: n.n_files ? `${n.n_files} / ${n.n_nights}` : '' }),
-        el('td', { class: 'wrap' }, sets), el('td', { class: 'wrap' }, (r.planets || []).map(planetBadge)), el('td', { class: 'wrap' }, (r.signals || []).map(foundBadge)), el('td', { class: 'wrap' }, rotationBadges(r.rotation)), el('td', {}, gaiaBadge(r.astro)), el('td', { class: 'num', text: fmt(best(r), 2) }),
+        el('td', { class: 'wrap' }, sets), el('td', { class: 'wrap' }, (r.planets || []).map(planetBadge)), el('td', { class: 'wrap' }, (r.signals || []).map(foundBadge)), el('td', { class: 'wrap' }, rotationBadges(r.rotation)), ...['CFHT', 'La Silla'].map((site) => visibilityCell(r.visibility, site)), el('td', {}, gaiaBadge(r.astro)), el('td', { class: 'num', text: fmt(best(r), 2) }),
         el('td', { class: 'num', title: 'joint 95 % limit on a companion\'s mass, our velocities with Gaia DR4', text: r.joint && r.joint.m95 ? sig(r.joint.m95) : '' }),
         el('td', {}, r.joint && r.joint.says ? verdictPill(r.joint.says, r.joint.samples) : ''), el('td', {}, state));
     });
@@ -377,7 +386,7 @@ async function showObject(name) {
   let data = CACHE[name];
   if (!data) {
     try { data = await decryptJSON(`data/${encodeURIComponent(name)}.bin`); CACHE[name] = data; } catch (err) {
-      if (row.astro) { await showAstroOnly(name, row); return; }
+      if (row.astro || row.visibility || row.rotation) { await showAstroOnly(name, row); return; }
       view.replaceChildren(el('div', { class: 'card' }, el('p', { text: `${name}: no page yet (${err.message}).` }),
         el('a', { href: '#/', text: '← all objects' })));
       return;
@@ -425,8 +434,10 @@ async function showObject(name) {
   const legend = el('span', { class: 'row' });
 
   const pgSelect = el('select', { onchange: () => { OPTS.step = 0; drawPeriodogram(); } });
-  // the photometric periods go here, once read (showPhotometry)
+  // the photometric periods go here, once read (showPhotometry); the
+  //   visibility of the year near the top (showVisibility)
   const photSlot = el('div', { style: 'display: contents' });
+  const visSlot = el('div', { style: 'display: contents' });
   const stepRow = el('span', { class: 'row' });
   const foldSaid = el('p', { class: 'hint' });
   pgSelect.append(el('option', { value: '__all', text: 'every dataset together' }));
@@ -447,6 +458,7 @@ async function showObject(name) {
   view.replaceChildren(el('div', { class: 'grid' },
     card('s12', [el('a', { href: '#/', text: '← all objects' }), el('span', { text: star.object }),
       simbad ? el('a', { class: 'hint', href: `https://simbad.cds.unistra.fr/simbad/sim-id?Ident=${encodeURIComponent(simbad)}`, target: '_blank', text: 'SIMBAD' }) : null], tiles),
+    visSlot,
     planetsCard(row, (p) => { OPTS.period = p; periodInput.value = sig(p, 7); drawFold(); foldPlot.scrollIntoView({ behavior: 'smooth', block: 'center' }); }),
     ...(row.analyses || []).map(analysisCard),
     card('s12', ['Radial velocities', el('span', { class: 'hint', text: 'each dataset less its median; hollow: more likely an outlier than not; triangles: beyond the plot; click a name in the legend to hide it' }), buttons], rvPlot, legend),
@@ -718,6 +730,7 @@ async function showObject(name) {
   OPTS.indset = 0;
   drawAll();
   const grid = view.firstElementChild;
+  await showVisibility(name, visSlot);
   await showPhotometry(name, row, photSlot, T);
   await showAstro(name, row, grid);
   await showJoint(name, data, grid, (label) => {
@@ -1011,6 +1024,31 @@ async function showRecovery(name, grid) {
 // ── Gaia DR4 alone ─────────────────────────────────────────────────────────
 // the epoch astrometry of a target as gaia-gui analyses it: the single star,
 //   the models compared, the periodogram, and the orbit when there is one
+// ── when a target can be observed in a year (visibility.py) ───────────────
+const SITE_COLOUR = { CFHT: '#ff7a90', 'La Silla': '#ffb454' };
+function visibilityCell(v, site) {
+  const q = (v || {})[site];
+  if (!q) return el('td', {});
+  return el('td', { class: 'num', title: `${site}: ${q.nights} nights of the year with an hour at least above airmass 2 in the dark; ${q.window}; at most ${q.most} h a night`,
+    text: q.nights ? `${q.nights}` : 'never' });
+}
+async function showVisibility(name, slot) {
+  let V = CACHE['*visibility'];
+  if (!V) { try { V = await decryptJSON('data/visibility.bin'); CACHE['*visibility'] = V; } catch (err) { return; } }
+  const mine = V.objects[name];
+  if (!mine || !slot.isConnected) return;
+  const plot = el('div', { class: 'plot short' });
+  const said = V.sites.map((site) => { const q = mine[site]; return `${site}: ${q.nights ? `${q.nights} nights with ${V.min_hours} h at least (${q.window}), at most ${q.most} h on the night of ${q.best}` : 'never above airmass ' + V.airmass}`; }).join(' · ');
+  put(slot, card('s12', [`Visibility in ${V.year}`, el('span', { class: 'hint', text: `the hours of each night above airmass ${V.airmass} (30° high) with the Sun below ${V.sun}°; dotted: the dark hours of the night; dates of the evenings` })], plot, el('p', { class: 'hint', text: said })));
+  if (!window.Plotly) await new Promise((ok) => window.addEventListener('load', ok, { once: true }));
+  const traces = [];
+  for (const site of V.sites) {
+    traces.push({ x: V.dates, y: V.dark[site], type: 'scatter', mode: 'lines', name: `${site}, dark hours`, showlegend: false, line: { width: 1, dash: 'dot', color: SITE_COLOUR[site] }, hovertemplate: `${site}: %{y:.1f} h of dark on %{x}<extra></extra>` });
+    traces.push({ x: V.dates, y: mine[site].hours, type: 'scatter', mode: 'lines', name: site, line: { width: 2, color: SITE_COLOUR[site] }, fill: 'tozeroy', fillcolor: SITE_COLOUR[site] + '22', hovertemplate: `${site}: %{y:.1f} h on %{x}<extra></extra>` });
+  }
+  Plotly.react(plot, traces, layout({ hovermode: 'x unified', margin: { l: 40, r: 8, t: 6, b: 28 }, xaxis: { type: 'date', tickformat: '%b' }, yaxis: { rangemode: 'tozero', title: { text: 'hours', font: { size: 10 } } } }), PLOT_CONFIG);
+}
+
 // ── the photometric periods (photometry.py) ───────────────────────────────
 // a badge a period (within 5 %), its sources in its title; measured in the
 //   light curves here: blue
@@ -1123,12 +1161,14 @@ async function showAstroOnly(name, row) {
   const grid = el('div', { class: 'grid' },
     card('s12', [el('a', { href: '#/', text: '← all objects' }), el('span', { text: name }), el('a', { class: 'hint', href: `https://simbad.cds.unistra.fr/simbad/sim-id?Ident=${encodeURIComponent(c.name || name)}`, target: '_blank', text: 'SIMBAD' })],
       el('div', { class: 'tiles' }, tile('object', name, c.name && c.name !== name ? c.name : null), tile('spectral type', row.spt), tile('mass', c.mass ? `${fmt(c.mass, 3)} M☉` : 'brown dwarf', `${(c.members || []).join(' + ')} (Kirkpatrick et al. 2024)`),
-        tile('distance', dist(row.plx) ? `${fmt(dist(row.plx), 2)} pc` : null), tile('velocities', 'none', 'no spectra of ours nor public velocities'))),
-    planetsCard(row, null));
-  const photSlot = el('div', { style: 'display: contents' });
+        tile('distance', dist(row.plx) ? `${fmt(dist(row.plx), 2)} pc` : null), tile('velocities', row.stage && row.stage !== 'nothing' ? 'to come' : 'none', row.stage && row.stage !== 'nothing' ? 'being measured' : 'no spectra of ours nor public velocities'))));
+  const visSlot = el('div', { style: 'display: contents' }), photSlot = el('div', { style: 'display: contents' });
+  grid.append(visSlot);
+  put(grid, planetsCard(row, null));
   grid.append(photSlot);
   view.replaceChildren(grid);
   if (!window.Plotly) await new Promise((ok) => window.addEventListener('load', ok, { once: true }));
+  await showVisibility(name, visSlot);
   await showPhotometry(name, row, photSlot, null);
   await showAstro(name, row, grid);
 }
