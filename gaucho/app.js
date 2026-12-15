@@ -265,7 +265,7 @@ function showIndex() {
   const columns = [
     ['object', 'object'], ['spt', 'type'], ['teff', 'Teff'], ['mass', 'mass (M☉)'], ['dist', 'd (pc)'],
     ['spirou', 'SPIRou n / nights'], ['nirps', 'NIRPS n / nights'], ['datasets', 'datasets'],
-    ['planets', 'published planets'], ['signals', 'signals (d)'], ['rotation', 'rotation period(s) (d)'], ['cfht', 'CFHT nights'], ['lasilla', 'La Silla nights'], ['astro', 'Gaia DR4 alone'], ['robust', 'best robust rms'], ['m95', 'limit at 100 d (M⊕)'], ['kima', 'kima'], ['state', 'state']];
+    ['planets', 'published planets'], ['signals', 'signals (d)'], ['rotation', 'rotation period(s) (d)'], ['cfht', 'CFHT nights'], ['lasilla', 'La Silla nights'], ['tng', 'TNG nights'], ['astro', 'Gaia DR4 alone'], ['robust', 'best robust rms'], ['m95', 'limit at 100 d (M⊕)'], ['kima', 'kima'], ['state', 'state']];
   function value(r, key) {
     if (key === 'dist') return dist(r.plx);
     if (key === 'mass') return r.census ? (r.census.mass || 0) : 99;
@@ -277,7 +277,7 @@ function showIndex() {
     if (key === 'planets') return -(r.planets || []).length;
     if (key === 'signals') return -(r.signals || []).length;
     if (key === 'rotation') return r.rotation && r.rotation.length ? r.rotation[0].period : Infinity;
-    if (key === 'cfht' || key === 'lasilla') { const q = (r.visibility || {})[key === 'cfht' ? 'CFHT' : 'La Silla']; return q ? -q.nights : 1; }
+    if (['cfht', 'lasilla', 'tng'].includes(key)) { const q = (r.visibility || {})[{ cfht: 'CFHT', lasilla: 'La Silla', tng: 'TNG' }[key]]; return q ? -q.nights : 1; }
     if (key === 'astro') return r.astro ? (r.astro.orbit ? -1e6 : -(r.astro.sigma || 0)) : Infinity;
     if (key === 'm95') return r.joint && r.joint.m95 ? r.joint.m95 : Infinity;
     if (key === 'kima') return (r.joint && r.joint.says) || '~';
@@ -315,7 +315,7 @@ function showIndex() {
         el('td', { class: 'num', text: fmt(dist(r.plx), 1) }),
         el('td', { class: 'num', text: s.n_files ? `${s.n_files} / ${s.n_nights}` : '' }),
         el('td', { class: 'num', text: n.n_files ? `${n.n_files} / ${n.n_nights}` : '' }),
-        el('td', { class: 'wrap' }, sets), el('td', { class: 'wrap' }, (r.planets || []).map(planetBadge)), el('td', { class: 'wrap' }, (r.signals || []).map(foundBadge)), el('td', { class: 'wrap' }, rotationBadges(r.rotation)), ...['CFHT', 'La Silla'].map((site) => visibilityCell(r.visibility, site)), el('td', {}, gaiaBadge(r.astro)), el('td', { class: 'num', text: fmt(best(r), 2) }),
+        el('td', { class: 'wrap' }, sets), el('td', { class: 'wrap' }, (r.planets || []).map(planetBadge)), el('td', { class: 'wrap' }, (r.signals || []).map(foundBadge)), el('td', { class: 'wrap' }, rotationBadges(r.rotation)), ...['CFHT', 'La Silla', 'TNG'].map((site) => visibilityCell(r.visibility, site)), el('td', {}, gaiaBadge(r.astro)), el('td', { class: 'num', text: fmt(best(r), 2) }),
         el('td', { class: 'num', title: 'joint 95 % limit on a companion\'s mass, our velocities with Gaia DR4', text: r.joint && r.joint.m95 ? sig(r.joint.m95) : '' }),
         el('td', {}, r.joint && r.joint.says ? verdictPill(r.joint.says, r.joint.samples) : ''), el('td', {}, state));
     });
@@ -438,6 +438,7 @@ async function showObject(name) {
   //   visibility of the year near the top (showVisibility)
   const photSlot = el('div', { style: 'display: contents' });
   const visSlot = el('div', { style: 'display: contents' });
+  const gpSlot = el('div', { style: 'display: contents' });
   const stepRow = el('span', { class: 'row' });
   const foldSaid = el('p', { class: 'hint' });
   pgSelect.append(el('option', { value: '__all', text: 'every dataset together' }));
@@ -465,6 +466,7 @@ async function showObject(name) {
     T ? signalsCard(T, S, (p) => { pgSelect.value = '__all'; OPTS.period = p; periodInput.value = sig(p, 7); drawPeriodogram(); drawFold(); foldPlot.scrollIntoView({ behavior: 'smooth', block: 'center' }); }) : null,
     card('s6', ['Periodogram', pgSelect, stepRow, el('span', { class: 'hint', text: `${S ? 'what ln L gains with a sinusoid, the nights a mixture of good ones and outliers (koloa\'s, an offset and a jitter for each instrument); dashed: 1 % and 0.1 % false alarm, from shuffled nights; every dataset together, one below the other: the data, then less each signal found in turn (green triangle: the one taken off next); click a peak to fold at it' : 'GLS of the nightly velocities (that of the mixture model is being made); dashed: 1 % and 0.1 % false alarm'}${(row.planets || []).length ? '; vertical: the published periods, dotted: their one-day aliases' : ''}` })], pgPlot),
     card('s6', ['Folded', periodInput, el('span', { class: 'hint', text: 'at the period typed, else the highest peak' })], foldPlot, foldSaid),
+    gpSlot,
     photSlot,
     both.length ? card('s12', ['Velocities as delivered and after PCA2D', el('span', { class: 'hint', text: 'the distribution of the velocities of each instrument about their median, both in the same bins; per night or per exposure as chosen above' })],
       el('div', { class: 'hists' }, histPlots.map(([d, plot, said]) => el('div', {}, el('div', { class: 'label', text: d.label }), plot, said)))) : null,
@@ -731,6 +733,7 @@ async function showObject(name) {
   drawAll();
   const grid = view.firstElementChild;
   await showVisibility(name, visSlot);
+  await showGP(name, gpSlot, T);
   await showPhotometry(name, row, photSlot, T);
   await showAstro(name, row, grid);
   await showJoint(name, data, grid, (label) => {
@@ -1028,8 +1031,50 @@ async function showRecovery(name, grid) {
 // ── Gaia DR4 alone ─────────────────────────────────────────────────────────
 // the epoch astrometry of a target as gaia-gui analyses it: the single star,
 //   the models compared, the periodogram, and the orbit when there is one
+// ── the GP periodogram of the velocities (gpgram.py) ──────────────────────
+const GP_KIND = { coherent: ['coherent: as a planet', 'good'], 'quasi-periodic': ['quasi-periodic: as activity', 'warn'], duplicate: ['duplicate (half the frequency)', ''], unclear: ['unclear', ''] };
+const FRACTION_SCALE = [[0, '#5b2a86'], [0.25, '#3a6fd8'], [0.5, '#2fb7a3'], [0.75, '#e8c547'], [1, '#e8534a']];
+async function showGP(name, slot, T) {
+  let G = CACHE[`${name}.gp`];
+  if (!G) { try { G = await decryptJSON(`data/${encodeURIComponent(name)}.gp.bin`); CACHE[`${name}.gp`] = G; } catch (err) { return; } }
+  if (!slot.isConnected) return;
+  const steps = G.steps || [{ removed: [], peaks: G.peaks, plot: G.plot }];
+  const plot = el('div', { class: 'plot' });
+  const label = (k) => (k ? `less ${steps[k].removed.map((q) => (q.period ? `${sig(q.period, 5)} d` : 'the trend')).join(', ')}` : 'the data');
+  const head = el('tr', {}, ['', 'period (d)', 'Δ ln L', 'A₁ (m/s)', 'A₂ (m/s)', 'lifetime (d)', 'share in the first', 'reading', 'what it says'].map((h) => el('th', { text: h })));
+  const body = steps.flatMap((st, k) => st.peaks.slice(0, k ? 3 : 4).map((q, i) => { const [word, cls] = GP_KIND[q.kind] || [q.kind, ''];
+    return el('tr', {}, el('td', { class: 'hint', text: i ? '' : label(k) }), el('td', { class: 'num', text: sig(q.period, 6) }), el('td', { class: 'num', text: fmt(q.dlnl, 1) }),
+      el('td', { class: 'num', text: fmt(q.a1, 2) }), el('td', { class: 'num', text: fmt(q.a2, 2) }), el('td', { class: 'num', text: sig(q.life, 3) }), el('td', { class: 'num', text: `${fmt(100 * q.fraction, 0)} %` }),
+      el('td', {}, el('span', { class: `pill ${cls}`, text: word })), el('td', { class: 'wrap', text: q.said })); }));
+  put(slot, card('s12', ['GP periodogram', el('span', { class: 'hint', text: `Daspute et al. (2026): at each frequency a Gaussian process of two damped oscillators (at the frequency and twice it, one lifetime), what ln L gains over offsets and jitters; ${G.nights} nights of ${G.names.join(', ')} (${G.outliers_left} outliers of the mixture left out); one below the other: the data, then less each signal of the search in turn; dots: the GP, coloured by the share of the scatter in its first oscillator; line: the mixture's periodogram of the same step; dashed: their 1 % and 0.1 % levels (Δ ln L ${G.levels['1%']}, ${G.levels['0.1%']}); bottom: the lifetime of the data's process, the span dashed, ten spans dotted (coherent above)` })],
+    plot, scrollBox(el('table', { class: 'data' }, el('thead', {}, head), el('tbody', {}, body)))));
+  if (!window.Plotly) await new Promise((ok) => window.addEventListener('load', ok, { once: true }));
+  const n = steps.length + 1, gap = 0.03, h = (1 - gap * (n - 1)) / n, tall = 40 + 115 * n;
+  plot.style.height = `${tall}px`;
+  const traces = [], shapes = [], notes = [], axes = {};
+  const axis = (k, extra) => { const top = 1 - k * (h + gap); axes[k ? `yaxis${k + 1}` : 'yaxis'] = Object.assign({ domain: [top - h, top], tickfont: { size: 9 }, gridcolor: 'rgba(200,220,255,0.08)' }, extra); return k ? `y${k + 1}` : 'y'; };
+  steps.forEach((st, k) => {
+    const P = st.plot, ya = axis(k, { rangemode: 'tozero', title: { text: 'Δ ln L', font: { size: 9 } } });
+    const mix = T && T.steps && T.steps[k];
+    if (mix) traces.push({ x: mix.period, y: mix.power, xaxis: 'x', yaxis: ya, type: 'scatter', mode: 'lines', line: { width: 1, color: 'rgba(180,140,255,0.55)' }, showlegend: false, hovertemplate: 'mixture: P %{x:.5~g} d, ln L +%{y:.1f}<extra></extra>' });
+    traces.push({ x: P.period, y: P.dlnl, xaxis: 'x', yaxis: ya, type: 'scattergl', mode: 'markers', showlegend: false, customdata: P.period.map((_, i) => [P.a1[i], P.a2[i], P.life[i], P.fraction[i]]),
+      marker: { size: 4, color: P.fraction, cmin: 0, cmax: 1.1, colorscale: FRACTION_SCALE, showscale: k === 0, colorbar: { thickness: 8, len: 0.3, y: 1, yanchor: 'top', tickfont: { size: 9 }, title: { text: 'first', font: { size: 9 } } } },
+      hovertemplate: `${label(k)}<br>P %{x:.5~g} d<br>Δ ln L %{y:.1f}<br>A₁ %{customdata[0]:.2f}, A₂ %{customdata[1]:.2f} m/s<br>lifetime %{customdata[2]:.3~g} d<br>first: %{customdata[3]:.0%}<extra></extra>` });
+    for (const y of [G.levels['1%'], G.levels['0.1%']]) shapes.push({ type: 'line', xref: 'paper', x0: 0, x1: 1, yref: ya, y0: y, y1: y, line: { dash: 'dash', width: 1, color: '#ffb454' } });
+    const top = st.peaks[0];
+    notes.push({ text: `${label(k)}: highest ${sig(top.period, 5)} d (${(GP_KIND[top.kind] || [top.kind])[0]})`, showarrow: false, xref: 'paper', yref: `${ya} domain`, x: 1, y: 1, xanchor: 'right', yanchor: 'top', font: { size: 10, color: '#a8b4ca' } });
+    const next = steps[k + 1] && steps[k + 1].removed[k];
+    if (next && next.period) shapes.push({ type: 'line', xref: 'x', yref: `${ya} domain`, x0: next.period, x1: next.period, y0: 0, y1: 1, line: { width: 1, dash: 'dot', color: '#6ce2ad' } });
+  });
+  const P0 = steps[0].plot, yl = axis(steps.length, { type: 'log', dtick: 1, title: { text: 'lifetime (d)', font: { size: 9 } } });
+  traces.push({ x: P0.period, y: P0.life, xaxis: 'x', yaxis: yl, type: 'scattergl', mode: 'markers', showlegend: false, marker: { size: 3, color: P0.fraction, cmin: 0, cmax: 1.1, colorscale: FRACTION_SCALE }, hovertemplate: 'the data: P %{x:.5~g} d<br>lifetime %{y:.3~g} d<extra></extra>' });
+  for (const [y, dash] of [[G.span, 'dash'], [10 * G.span, 'dot']]) shapes.push({ type: 'line', xref: 'paper', x0: 0, x1: 1, yref: yl, y0: y, y1: y, line: { dash, width: 1, color: 'rgba(232,238,248,0.5)' } });
+  Plotly.react(plot, traces, layout(Object.assign({ height: tall, shapes, annotations: notes, hovermode: 'closest', margin: { l: 48, r: 8, t: 6, b: 32 },
+    xaxis: { type: 'log', anchor: `y${n}`, title: { text: 'period (d)', font: { size: 10 } }, gridcolor: 'rgba(200,220,255,0.08)' } }, axes)), PLOT_CONFIG);
+}
+
 // ── when a target can be observed in a year (visibility.py) ───────────────
-const SITE_COLOUR = { CFHT: '#ff7a90', 'La Silla': '#ffb454' };
+const SITE_COLOUR = { CFHT: '#ff7a90', 'La Silla': '#ffb454', TNG: '#4fd1c5' };
 function visibilityCell(v, site) {
   const q = (v || {})[site];
   if (!q) return el('td', {});
@@ -1056,7 +1101,7 @@ async function showVisibility(name, slot) {
 // ── the photometric periods (photometry.py) ───────────────────────────────
 // a badge a period (within 5 %), its sources in its title; measured in the
 //   light curves here: blue
-const MEASURED = /^(TESS|K2|Kepler|ZTF)/;
+const MEASURED = /^(TESS|K2|Kepler|ZTF|Gaia (G|BP|RP)$)/;
 function groupPeriods(list) {
   const out = [];
   for (const q of list || []) {
@@ -1096,6 +1141,8 @@ async function showPhotometry(name, row, slot, T) {
   if (tess.stacked) panels.push({ name: `TESS, mean of ${tess.sectors} sector${tess.sectors > 1 ? 's' : ''}`, pg: tess.stacked, colour: '#62c2ff', unit: 'power' });
   if (k2.stacked) panels.push({ name: `${k2.mission || 'K2'}, mean of ${k2.sectors}`, pg: k2.stacked, colour: '#4fd1c5', unit: 'power' });
   for (const band of ['zg', 'zr']) if (z[band] && z[band].periodogram) panels.push({ name: `ZTF ${band[1]}, ${z[band].n} points, false alarm ${sig(z[band].fap, 2)}`, pg: z[band].periodogram, colour: band === 'zg' ? '#6ce2ad' : '#ff7a90', unit: 'power' });
+  const gp = P.gaia || {};
+  for (const band of ['g', 'bp', 'rp']) if (gp[band] && gp[band].periodogram) panels.push({ name: `Gaia DR4 ${band.toUpperCase()}, ${gp[band].n} transits, false alarm ${sig(gp[band].fap, 2)}`, pg: gp[band].periodogram, colour: { g: '#93c5fd', bp: '#62c2ff', rp: '#fda4af' }[band], unit: 'power' });
   const rv = T && T.steps && T.steps[0], gaia = A && A.periodogram;
   const gaiaLevel = A && A.peak && A.peak.levels ? A.peak.levels['1%'] : null;
   if (rv) panels.push({ name: 'radial velocities, every dataset (the data)', pg: rv, colour: '#b48cff', levels: rv.levels, unit: 'ln L' });
@@ -1113,13 +1160,14 @@ async function showPhotometry(name, row, slot, T) {
   });
   const looked = [['TESS', tess.why || (tess.sectors ? `${tess.sectors} sectors, the period in ${tess.seen || 0} (${tess.significant || 0} with a peak under 0.1 % false alarm)` : '')],
     [k2.mission || 'Kepler/K2', k2.why || (k2.sectors ? `${k2.sectors} parts, the period in ${k2.seen || 0}` : '')],
-    ['ZTF', z.why || ['zg', 'zr'].filter((b) => z[b]).map((b) => `${b[1]}: ${z[b].n} points over ${fmt(z[b].span, 0)} d, best ${sig(z[b].period, 5)} d, false alarm ${sig(z[b].fap, 2)}`).join('; ')]];
+    ['ZTF', z.why || ['zg', 'zr'].filter((b) => z[b]).map((b) => `${b[1]}: ${z[b].n} points over ${fmt(z[b].span, 0)} d, best ${sig(z[b].period, 5)} d, false alarm ${sig(z[b].fap, 2)}`).join('; ')],
+    ['Gaia DR4', gp.why || ['g', 'bp', 'rp'].filter((b) => gp[b]).map((b) => `${b.toUpperCase()}: ${gp[b].n} transits over ${fmt(gp[b].span, 0)} d, best ${sig(gp[b].period, 5)} d, false alarm ${sig(gp[b].fap, 2)}`).join('; ')]];
   const pgPlot = el('div', { class: 'plot' }), foldWrap = el('div', { class: 'folds' });
   const parts = (tess.parts || []).concat((k2.parts || []).map((q) => Object.assign({ k2: true }, q)));
   const partTable = parts.length ? scrollBox(el('table', { class: 'data' }, el('thead', {}, el('tr', {}, ['sector', 'points', 'best (d)', 'false alarm', 'amplitude (ppt)', 'outliers'].map((h) => el('th', { text: h })))),
     el('tbody', {}, parts.map((q) => el('tr', {}, el('td', { text: q.name }), el('td', { class: 'num', text: q.n }), el('td', { class: 'num', text: sig(q.period, 5) }), el('td', { class: 'num', text: sig(q.fap, 2) }), el('td', { class: 'num', text: fmt(q.amp, 2) }), el('td', { class: 'num', text: `${fmt(100 * q.outliers, 1)} %` })))))) : null;
   put(slot,
-    card('s12', ['Photometric periods', el('span', { class: 'hint', text: `the literature (VizieR's catalogues, SIMBAD, CARMENES), TESS, Kepler/K2, ZTF; each light curve weighed by a mixture of good points and outliers (flares), then Lomb-Scargle; TIC ${P.tic || 'unknown'}; made ${(P.made || '').slice(0, 16).replace('T', ' ')}` })],
+    card('s12', ['Photometric periods', el('span', { class: 'hint', text: `the literature (VizieR's catalogues, SIMBAD, CARMENES), TESS, Kepler/K2, ZTF, Gaia DR4's epoch photometry; each light curve weighed by a mixture of good points and outliers (flares), then Lomb-Scargle; TIC ${P.tic || 'unknown'}; made ${(P.made || '').slice(0, 16).replace('T', ' ')}` })],
       groups.length ? el('div', { class: 'table-wrap' }, el('table', { class: 'data' }, el('thead', {}, head), el('tbody', {}, body))) : el('p', { class: 'hint', text: 'No period: none published, none found in the light curves.' }),
       el('ul', { class: 'notes' }, looked.filter(([, t]) => t).map(([k, t]) => el('li', {}, el('strong', { text: `${k}: ` }), el('span', { text: t })))), partTable),
     panels.length ? card('s7', ['Periodograms, one below the other', el('span', { class: 'hint', text: 'the light curves, then the velocities and Gaia; vertical: the periods of the table (solid) and their halves (dotted); dashed: 1 % false alarm' })], pgPlot) : null,
@@ -1147,6 +1195,7 @@ async function showPhotometry(name, row, slot, T) {
   if (tess.fold) folds.push(['TESS', tess.period, tess.fold, '#62c2ff']);
   if (k2.fold) folds.push([k2.mission || 'K2', k2.period, k2.fold, '#4fd1c5']);
   for (const band of ['zg', 'zr']) if (z[band] && z[band].fold) folds.push([`ZTF ${band[1]}`, z[band].period, z[band].fold, band === 'zg' ? '#6ce2ad' : '#ff7a90']);
+  for (const band of ['g', 'rp']) if (gp[band] && gp[band].fold && gp[band].fap < 0.01) folds.push([`Gaia ${band.toUpperCase()}`, gp[band].period, gp[band].fold, band === 'g' ? '#93c5fd' : '#fda4af']);
   if (!folds.length) { foldWrap.append(el('p', { class: 'hint', text: 'No light curve.' })); return; }
   for (const [what, period, F, colour] of folds) {
     const plot = el('div', { class: 'plot short' });
